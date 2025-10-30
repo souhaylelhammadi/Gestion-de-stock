@@ -5,6 +5,7 @@ from database import db
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from datetime import datetime, timedelta
+import calendar
 import numpy as np
 from collections import defaultdict
 
@@ -63,7 +64,7 @@ class DashboardView:
         self.show_dashboard()
     
     def create_sidebar(self, parent):
-        sidebar_frame = tk.Frame(parent, bg="#2c3e50", width=250)
+        sidebar_frame = tk.Frame(parent, bg="#2c3e50", width=230)
         sidebar_frame.pack(side='left', fill='y')
         sidebar_frame.pack_propagate(False)
         
@@ -82,7 +83,7 @@ class DashboardView:
         for text, section in menu_items:
             tk.Button(sidebar_frame, text=text, font=("Arial", 11), fg="white", bg="#2c3e50",
                      relief='flat', anchor='w',
-                     command=lambda s=section: self.show_section(s)).pack(fill='x', padx=10, pady=2)
+                     command=lambda s=section: self.show_section(s)).pack(fill='x', padx=8, pady=2)
     
     def show_dashboard(self):
         for widget in self.content_frame.winfo_children():
@@ -119,16 +120,16 @@ class DashboardView:
         frame = tk.Frame(parent, bg="#ecf0f1")
         frame.pack(fill='both', expand=True, pady=20)
 
-        tk.Label(frame, text="Évolution sur 30 jours", font=("Arial", 16, "bold"), fg="#2c3e50", bg="#ecf0f1").pack(anchor='w', pady=(0, 10))
-
-        labels, series = self.get_dashboard_timeseries_data(days=30)
+        # Get timeseries for current month by default (adapts to 28-31 days)
+        labels, series = self.get_dashboard_timeseries_data()
+        tk.Label(frame, text=f"Évolution sur {len(labels)} jours", font=("Arial", 16, "bold"), fg="#2c3e50", bg="#ecf0f1").pack(anchor='w', pady=(0, 10))
 
         # Indices pour x et espacement des ticks
         x_idx = list(range(len(labels)))
         tick_step = max(1, len(labels) // 10)  # ~10 labels max
 
         # Créer 2 graphes côte à côte
-        fig, axes = plt.subplots(1, 2, figsize=(13, 5), dpi=110)
+        fig, axes = plt.subplots(1, 2, figsize=(12, 4), dpi=100)
         fig.patch.set_facecolor('#ecf0f1')
 
         color_map = {
@@ -226,17 +227,27 @@ class DashboardView:
         
         return result
 
-    def get_dashboard_timeseries_data(self, days=30):
-        """Retourne labels (dates) et séries (dict name -> liste de valeurs) pour 30 jours.
+    def get_dashboard_timeseries_data(self, days=None):
+        """Retourne labels (dates) et séries (dict name -> liste de valeurs).
 
-        Séries:
-          - Produits ajoutés par jour (table produits.date_creation)
-          - Fournisseurs ajoutés par jour (table fournisseurs.date_creation)
-          - Achats terminés par jour (table achats.date_achat, statut='termine')
-          - Ventes terminées par jour (table ventes.date_vente, statut='termine')
+        Par défaut (days=None) on affiche les jours du mois courant (28/29/30/31)
+        afin que les courbes s'adaptent à la longueur du mois en cours. Si `days`
+        est fourni, on affiche les derniers `days` jours comme avant.
         """
-        end_dt = datetime.now()
-        start_dt = end_dt - timedelta(days=days - 1)
+        now = datetime.now()
+        if days is None:
+            # Use full current month length
+            year = now.year
+            month = now.month
+            month_days = calendar.monthrange(year, month)[1]
+            start_dt = datetime(year, month, 1)
+            end_dt = datetime(year, month, month_days)
+            days = month_days
+        else:
+            end_dt = now
+            start_dt = end_dt - timedelta(days=days - 1)
+
+        # labels are day/month for each day in the range
         labels = [(start_dt + timedelta(days=i)).strftime('%d/%m') for i in range(days)]
 
         # Préparer les bacs par date ISO (YYYY-MM-DD)
@@ -278,29 +289,56 @@ class DashboardView:
                 fournisseurs_map[d] = count
 
         # Achats terminés
-        c.execute(
-            """
-            SELECT strftime('%Y-%m-%d', date_achat) as d, COUNT(*)
-            FROM achats
-            WHERE statut='termine' AND date_achat >= date(?) AND date_achat <= date(?)
-            GROUP BY d
-            """,
-            (start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d')),
-        )
+        # Prefer using mouvements_stock (if present) because some projects record
+        # purchases/sales as stock movements. Fall back to table `achats`/`ventes`.
+        c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='mouvements_stock'")
+        if c.fetchone():
+            c.execute(
+                """
+                SELECT strftime('%Y-%m-%d', date_mouvement) as d, COUNT(*)
+                FROM mouvements_stock
+                WHERE type_operation='achat' AND date_mouvement >= date(?) AND date_mouvement <= date(?)
+                GROUP BY d
+                """,
+                (start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d')),
+            )
+        else:
+            c.execute(
+                """
+                SELECT strftime('%Y-%m-%d', date_achat) as d, COUNT(*)
+                FROM achats
+                WHERE statut='termine' AND date_achat >= date(?) AND date_achat <= date(?)
+                GROUP BY d
+                """,
+                (start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d')),
+            )
         for d, count in c.fetchall():
             if d in achats_map:
                 achats_map[d] = count
 
         # Ventes terminées
-        c.execute(
-            """
-            SELECT strftime('%Y-%m-%d', date_vente) as d, COUNT(*)
-            FROM ventes
-            WHERE statut='termine' AND date_vente >= date(?) AND date_vente <= date(?)
-            GROUP BY d
-            """,
-            (start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d')),
-        )
+        # Use mouvements_stock for ventes if available, else fall back to ventes table
+        c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='mouvements_stock'")
+        if c.fetchone():
+            c.execute(
+                """
+                SELECT strftime('%Y-%m-%d', date_mouvement) as d, COUNT(*)
+                FROM mouvements_stock
+                WHERE type_operation='vente' AND date_mouvement >= date(?) AND date_mouvement <= date(?)
+                GROUP BY d
+                """,
+                (start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d')),
+            )
+        else:
+            c.execute(
+                """
+                SELECT strftime('%Y-%m-%d', date_vente) as d, COUNT(*)
+                FROM ventes
+                WHERE statut='termine' AND date_vente >= date(?) AND date_vente <= date(?)
+                GROUP BY d
+                """,
+                (start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d')),
+            )
         for d, count in c.fetchall():
             if d in ventes_map:
                 ventes_map[d] = count
