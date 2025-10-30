@@ -8,10 +8,23 @@ class Database:
         self.db_name = db_name
         self.init_database()
     
-    def get_connection(self):
-        """Obtenir une connexion à la base de données"""
-        conn = sqlite3.connect(self.db_name)
+    def get_connection(self, timeout: float = 10.0):
+        """Obtenir une connexion à la base de données avec paramètres robustes.
+
+        - timeout augmente la patience de SQLite avant "database is locked"
+        - WAL permet la lecture pendant l'écriture
+        - busy_timeout pour plus de robustesse en cas de contention
+        """
+        conn = sqlite3.connect(self.db_name, timeout=timeout)
         conn.row_factory = sqlite3.Row
+        # PRAGMAs pour améliorer la concurrence
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            conn.execute("PRAGMA busy_timeout=5000;")
+        except Exception:
+            pass
         return conn
     
     def init_database(self):
@@ -151,6 +164,32 @@ class Database:
                 FOREIGN KEY (id_user) REFERENCES users (id)
             )
         ''')
+        cursor.execute('''
+        CREATE TABLE IF NOT EXISTS stock_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            produit_id INTEGER,
+            date_change DATETIME DEFAULT CURRENT_TIMESTAMP,
+            quantite_avant INTEGER,
+            quantite_apres INTEGER,
+            type_operation TEXT,
+            FOREIGN KEY (produit_id) REFERENCES produits(id)
+        )
+    ''')
+        
+        # Trigger pour historiser les changements de quantité
+        cursor.execute('''
+            CREATE TRIGGER IF NOT EXISTS produits_quantite_update
+            AFTER UPDATE OF quantite ON produits
+            FOR EACH ROW
+            WHEN NEW.quantite != OLD.quantite
+            BEGIN
+                INSERT INTO stock_history (
+                    produit_id, date_change, quantite_avant, quantite_apres, type_operation
+                ) VALUES (
+                    NEW.id, CURRENT_TIMESTAMP, OLD.quantite, NEW.quantite, 'edition_produit'
+                );
+            END;
+        ''')
         
         # Insérer les données par défaut
         self.insert_default_data(cursor)
@@ -183,7 +222,20 @@ class Database:
             ''', (nom, description))
         
         # Fournisseurs par défaut
-        
+
+        # Table des mouvements de stock
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS mouvements_stock (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id_produit INTEGER,
+                type_mouvement TEXT NOT NULL,  -- 'entree' ou 'sortie'
+                quantite INTEGER NOT NULL,
+                id_operation INTEGER,  -- ID de l'achat ou de la vente
+                type_operation TEXT NOT NULL,  -- 'achat' ou 'vente'
+                date_mouvement TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (id_produit) REFERENCES produits (id)
+            )
+        ''')
         
        
     def ensure_table_columns(self, cursor, table_name, columns):

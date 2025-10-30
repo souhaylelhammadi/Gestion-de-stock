@@ -9,7 +9,6 @@ from views.purchase_view import PurchaseView
 from views.sale_view import SaleView
 from views.report_view import ReportView
 from views.user_view import UserView
-from views.purchase_view import PurchaseView
 
 
 class Application:

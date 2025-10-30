@@ -5,6 +5,12 @@ from datetime import datetime
 import sqlite3
 from database import db
 
+# PDF generation
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+
 class PurchaseView:
     def __init__(self, parent_frame, user_role):
         self.parent_frame = parent_frame
@@ -47,22 +53,28 @@ class PurchaseView:
         """Créer les contrôles (boutons)"""
         controls_frame = tk.Frame(parent, bg="#ecf0f1")
         controls_frame.pack(side='right')
-        
+
         # Boutons d'action
         btn_frame = tk.Frame(controls_frame, bg="#ecf0f1")
         btn_frame.pack(side='left', padx=10)
-        
+
         if self.user_role in ['admin', 'gerant']:
             tk.Button(btn_frame, text="➕ Nouvel Achat", 
                      command=self.open_new_purchase_dialog,
                      font=("Arial", 10, "bold"), bg="#27ae60", fg="white"
                      ).pack(side='left', padx=2)
-        
+
         tk.Button(btn_frame, text="👁️ Voir Détails", 
                  command=self.view_purchase_details,
                  font=("Arial", 10), bg="#3498db", fg="white"
                  ).pack(side='left', padx=2)
-        
+
+        # Générer bon (PDF)
+        tk.Button(btn_frame, text="🧾 Générer Bon",
+                 command=self.generate_invoice,
+                 font=("Arial", 10), bg="#9b59b6", fg="white"
+                 ).pack(side='left', padx=2)
+
         if self.user_role in ['admin', 'gerant']:
             tk.Button(btn_frame, text="✏️ Modifier", 
                      command=self.open_edit_purchase_dialog,
@@ -73,7 +85,7 @@ class PurchaseView:
                      command=self.delete_purchase,
                      font=("Arial", 10), bg="#e74c3c", fg="white"
                      ).pack(side='left', padx=2)
-        
+
         tk.Button(btn_frame, text="🔄 Actualiser", 
                  command=self.load_purchases,
                  font=("Arial", 10), bg="#95a5a6", fg="white"
@@ -341,7 +353,95 @@ class PurchaseView:
         purchase_number = item['values'][1]
         
         PurchaseDetailsDialog(self.parent_frame, purchase_id, purchase_number)
-    
+
+    def generate_invoice(self):
+        """Générer un bon PDF pour l'achat sélectionné"""
+        selected = self.tree.selection()
+        if not selected:
+            messagebox.showwarning("Attention", "Veuillez sélectionner un achat pour générer le bon")
+            return
+
+        item = self.tree.item(selected[0])
+        purchase_id = item['values'][0]
+        purchase_number = item['values'][1]
+
+        # Vérifier si l'achat est terminé
+        if item['values'][5] != "🟢 Terminé":
+            messagebox.showwarning("Attention", "Seuls les achats terminés peuvent générer un bon")
+            return
+
+        self.generate_invoice_pdf(purchase_id, purchase_number)
+
+    def generate_invoice_pdf(self, purchase_id, purchase_number):
+        """Générer un vrai PDF du bon d'achat en utilisant ReportLab."""
+        try:
+            conn = db.get_connection()
+            cursor = conn.cursor()
+
+            cursor.execute('''
+                SELECT a.numero_bon, a.date_achat, a.montant_total, a.statut
+                FROM achats a
+                WHERE a.id = ?
+            ''', (purchase_id,))
+            purchase = cursor.fetchone()
+
+            cursor.execute('''
+                SELECT p.nom, p.reference, la.quantite, la.prix_achat
+                FROM lignes_achat la
+                JOIN produits p ON la.id_produit = p.id
+                WHERE la.id_achat = ?
+            ''', (purchase_id,))
+            lignes = cursor.fetchall()
+
+            if not purchase:
+                messagebox.showerror("Erreur", "Achat introuvable pour générer le bon.")
+                conn.close()
+                return
+
+            filename = f"bon_{purchase[0]}.pdf"
+
+            doc = SimpleDocTemplate(filename, pagesize=A4)
+            styles = getSampleStyleSheet()
+            elements = []
+
+            elements.append(Paragraph(f"BON D'ACHAT N° {purchase[0]}", styles['Title']))
+            elements.append(Spacer(1, 12))
+
+            infos = f"Date: {purchase[1][:19] if purchase[1] else ''}<br/>"
+            elements.append(Paragraph(infos, styles['Normal']))
+            elements.append(Spacer(1, 12))
+
+            table_data = [["Produit", "Réf", "Quantité", "Prix Unitaire", "Total"]]
+            total_ht = 0
+            for ligne in lignes:
+                nom = ligne[0]
+                ref = ligne[1] or '—'
+                qte = ligne[2]
+                prix = ligne[3]
+                total_ligne = qte * prix
+                total_ht += total_ligne
+                table_data.append([nom, ref, str(qte), f"{prix:.2f}DH", f"{total_ligne:.2f}DH"])
+
+            t = Table(table_data, colWidths=[180, 80, 60, 80, 80])
+            t.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.lightgrey),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+                ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),
+            ]))
+            elements.append(t)
+            elements.append(Spacer(1, 12))
+
+            elements.append(Paragraph(f"SOUS-TOTAL: {total_ht:.2f}DH", styles['Normal']))
+            elements.append(Paragraph(f"TOTAL: {purchase[2] if purchase[2] is not None else total_ht:.2f}DH", styles['Heading2']))
+
+            doc.build(elements)
+
+            conn.close()
+            messagebox.showinfo("Bon Généré", f"Bon PDF généré avec succès:\n{filename}")
+
+        except Exception as e:
+            messagebox.showerror("Erreur", f"Erreur lors de la génération du bon: {str(e)}")
+
     def delete_purchase(self):
         """Supprimer l'achat sélectionné"""
         selected = self.tree.selection()
@@ -574,7 +674,7 @@ class PurchaseDialog:
         
         # Lignes d'achat
         cursor.execute('''
-            SELECT p.nom, la.quantite, la.prix_achat
+            SELECT p.id as pid, p.nom, p.reference, la.quantite, la.prix_achat
             FROM lignes_achat la
             JOIN produits p ON la.id_produit = p.id
             WHERE la.id_achat = ?
@@ -582,11 +682,13 @@ class PurchaseDialog:
         
         for ligne in cursor.fetchall():
             total = ligne['quantite'] * ligne['prix_achat']
+            display = f"{ligne['pid']} - {ligne['nom']} ({ligne['reference']})"
             self.products_tree.insert('', tk.END, values=(
-                ligne['nom'], ligne['quantite'], f"{ligne['prix_achat']:.2f}DH", f"{total:.2f}DH"
+                f"{ligne['nom']} ({ligne['reference']})", ligne['quantite'], f"{ligne['prix_achat']:.2f}DH", f"{total:.2f}DH"
             ))
             self.lignes_achat.append({
-                'produit_nom': ligne['nom'],
+                'produit_id': ligne['pid'],
+                'produit_text': display,
                 'quantite': ligne['quantite'],
                 'prix_achat': ligne['prix_achat']
             })
@@ -612,7 +714,12 @@ class PurchaseDialog:
                 messagebox.showwarning("Attention", "La quantité et le prix doivent être positifs")
                 return
             
-            # Extraire le nom du produit
+            # Extraire l'ID et le nom du produit
+            try:
+                produit_id = int(produit_text.split(' - ')[0])
+            except Exception:
+                messagebox.showerror("Erreur", "Format du produit invalide. Veuillez sélectionner un produit de la liste.")
+                return
             produit_nom = produit_text.split(' - ', 1)[1].rsplit(' (', 1)[0]
             
             total = quantite * prix_achat
@@ -622,6 +729,7 @@ class PurchaseDialog:
             ))
             
             self.lignes_achat.append({
+                'produit_id': produit_id,
                 'produit_text': produit_text,
                 'quantite': quantite,
                 'prix_achat': prix_achat
@@ -662,7 +770,10 @@ class PurchaseDialog:
         values = self.products_tree.item(item)['values']
         
         # Pré-remplir les champs avec les valeurs actuelles
-        self.produit_var.set(values[0])
+        if index < len(self.lignes_achat) and 'produit_text' in self.lignes_achat[index]:
+            self.produit_var.set(self.lignes_achat[index]['produit_text'])
+        else:
+            self.produit_var.set(values[0])
         self.quantite_var.set(values[1])
         self.prix_achat_var.set(values[2].replace('DH', '').strip())
         
@@ -730,22 +841,30 @@ class PurchaseDialog:
             
             # Ajouter les lignes d'achat
             for ligne in self.lignes_achat:
-                produit_id = int(ligne['produit_text'].split(' - ')[0])
+                produit_id = ligne.get('produit_id')
+                if not produit_id:
+                    try:
+                        produit_id = int(ligne['produit_text'].split(' - ')[0])
+                    except Exception:
+                        raise ValueError("Produit invalide dans la liste d'achat. Veuillez re-sélectionner le produit.")
                 cursor.execute('''
                     INSERT INTO lignes_achat (id_achat, id_produit, quantite, prix_achat)
                     VALUES (?, ?, ?, ?)
                 ''', (self.purchase_id, produit_id, ligne['quantite'], ligne['prix_achat']))
                 
-                # Mettre à jour le stock si l'achat est terminé
+                # Mettre à jour le stock si l'achat est terminé et enregistrer le mouvement
                 if statut == 'termine':
                     cursor.execute('''
                         UPDATE produits 
                         SET quantite = quantite + ?, prix_achat = ?
                         WHERE id = ?
                     ''', (ligne['quantite'], ligne['prix_achat'], produit_id))
+                    cursor.execute('''
+                        INSERT INTO mouvements_stock (id_produit, type_mouvement, quantite, id_operation, type_operation)
+                        VALUES (?, 'entree', ?, ?, 'achat')
+                    ''', (produit_id, ligne['quantite'], self.purchase_id))
             
             conn.commit()
-            conn.close()
             
             messagebox.showinfo("Succès", "Achat enregistré avec succès")
             self.dialog.destroy()
@@ -755,6 +874,11 @@ class PurchaseDialog:
             messagebox.showerror("Erreur", "Un achat avec ce numéro de bon existe déjà!")
         except Exception as e:
             messagebox.showerror("Erreur", f"Une erreur est survenue: {str(e)}")
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 class PurchaseDetailsDialog:
     def __init__(self, parent, purchase_id, purchase_number):

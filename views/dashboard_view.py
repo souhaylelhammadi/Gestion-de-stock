@@ -2,7 +2,12 @@
 import tkinter as tk
 from tkinter import ttk
 from database import db
-from views.category_view import CategoryView
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from datetime import datetime, timedelta
+import numpy as np
+from collections import defaultdict
+
 class DashboardView:
     def __init__(self, root, user, on_logout, show_section):
         self.root = root
@@ -14,213 +19,319 @@ class DashboardView:
         self.load_stats()
     
     def setup_ui(self):
-        """Configurer l'interface du dashboard"""
         self.root.title(f"Système de Gestion de Stock - Bienvenue {self.user['prenom']}")
         self.root.geometry("1200x700")
-        self.root.state('zoomed')  # Plein écran
+        self.root.state('zoomed')
         
-        # Frame principal
         self.main_frame = tk.Frame(self.root)
         self.main_frame.pack(expand=True, fill='both')
         
-        # Header
         self.create_header()
-        
-        # Body
         self.create_body()
     
     def create_header(self):
-        """Créer l'en-tête"""
         header_frame = tk.Frame(self.main_frame, bg="#34495e", height=60)
         header_frame.pack(fill='x')
         header_frame.pack_propagate(False)
         
-        # Titre
-        title_label = tk.Label(header_frame, text="Système de Gestion de Stock", 
-                              font=("Arial", 18, "bold"), fg="white", bg="#34495e")
-        title_label.pack(side='left', padx=20)
+        tk.Label(header_frame, text="Système de Gestion de Stock", 
+                font=("Arial", 18, "bold"), fg="white", bg="#34495e").pack(side='left', padx=20)
         
-        # Info utilisateur
-        user_info = tk.Label(header_frame, 
-                           text=f"{self.user['prenom']} {self.user['nom']} ({self.user['role']})",
-                           font=("Arial", 11), fg="#ecf0f1", bg="#34495e")
-        user_info.pack(side='left', padx=20)
+        tk.Label(header_frame, 
+                text=f"{self.user['prenom']} {self.user['nom']} ({self.user['role']})",
+                font=("Arial", 11), fg="#ecf0f1", bg="#34495e").pack(side='left', padx=20)
         
-        # Boutons header
         btn_frame = tk.Frame(header_frame, bg="#34495e")
         btn_frame.pack(side='right', padx=20)
         
         if self.user['role'] == 'admin':
-            tk.Button(btn_frame, text="Gestion Utilisateurs", 
-                     font=("Arial", 10), bg="#9b59b6", fg="white",
+            tk.Button(btn_frame, text="Gestion Utilisateurs", font=("Arial", 10), bg="#9b59b6", fg="white",
                      command=lambda: self.show_section("utilisateurs")).pack(side='left', padx=5)
         
-        tk.Button(btn_frame, text="Déconnexion", 
-                 font=("Arial", 10), bg="#e74c3c", fg="white",
+        tk.Button(btn_frame, text="Déconnexion", font=("Arial", 10), bg="#e74c3c", fg="white",
                  command=self.on_logout).pack(side='left', padx=5)
     
     def create_body(self):
-        """Créer le corps avec sidebar et content"""
         body_frame = tk.Frame(self.main_frame)
         body_frame.pack(expand=True, fill='both')
         
-        # Sidebar
         self.create_sidebar(body_frame)
         
-        # Content area
         self.content_frame = tk.Frame(body_frame, bg="#ecf0f1")
         self.content_frame.pack(side='right', expand=True, fill='both')
         
-        # Afficher le tableau de bord par défaut
         self.show_dashboard()
     
     def create_sidebar(self, parent):
-        """Créer la barre latérale"""
         sidebar_frame = tk.Frame(parent, bg="#2c3e50", width=250)
         sidebar_frame.pack(side='left', fill='y')
         sidebar_frame.pack_propagate(False)
         
-        # Menu items
+        tk.Label(sidebar_frame, text="MENU PRINCIPAL", font=("Arial", 12, "bold"), fg="#bdc3c7", bg="#2c3e50").pack(pady=20)
+        
         menu_items = [
-            ("📊 Tableau de Bord", "dashboard"),
-            ("📦 Produits", "produits"),
-            ("📁 Catégories", "categories"),
-            ("🚚 Fournisseurs", "fournisseurs"),
-            ("💰 Achats", "achats"),
-            ("🛒 Ventes", "ventes"),
-            ("📈 Rapports", "rapports"),
+            ("Tableau de Bord", "dashboard"),
+            ("Produits", "produits"),
+            ("Catégories", "categories"),
+            ("Fournisseurs", "fournisseurs"),
+            ("Achats", "achats"),
+            ("Ventes", "ventes"),
+            ("Rapports", "rapports"),
         ]
         
-        # Titre sidebar
-        tk.Label(sidebar_frame, text="MENU PRINCIPAL", 
-                font=("Arial", 12, "bold"), fg="#bdc3c7", bg="#2c3e50"
-                ).pack(pady=20)
-        
-        # Boutons menu
         for text, section in menu_items:
-            btn = tk.Button(sidebar_frame, text=text, 
-                          font=("Arial", 11), fg="white", bg="#2c3e50",
-                          relief='flat', anchor='w',
-                          command=lambda s=section: self.show_section(s))
-            btn.pack(fill='x', padx=10, pady=2)
+            tk.Button(sidebar_frame, text=text, font=("Arial", 11), fg="white", bg="#2c3e50",
+                     relief='flat', anchor='w',
+                     command=lambda s=section: self.show_section(s)).pack(fill='x', padx=10, pady=2)
     
     def show_dashboard(self):
-        """Afficher le tableau de bord"""
         for widget in self.content_frame.winfo_children():
             widget.destroy()
         
         content_pad = tk.Frame(self.content_frame, padx=20, pady=20, bg="#ecf0f1")
         content_pad.pack(expand=True, fill='both')
         
-        # Titre
-        tk.Label(content_pad, text="Tableau de Bord", 
-                font=("Arial", 24, "bold"), fg="#2c3e50", bg="#ecf0f1"
+        tk.Label(content_pad, text="Tableau de Bord", font=("Arial", 24, "bold"), fg="#2c3e50", bg="#ecf0f1"
                 ).pack(anchor='w', pady=(0, 20))
         
-        # Cartes de statistiques
         self.create_stat_cards(content_pad)
-        
-        # Alertes stock bas
-        self.create_alerts(content_pad)
+        self.create_timeseries_graph(content_pad)
     
     def create_stat_cards(self, parent):
-        """Créer les cartes de statistiques"""
         cards_frame = tk.Frame(parent, bg="#ecf0f1")
         cards_frame.pack(fill='x', pady=10)
         
         stats = self.get_stats()
         cards_data = [
-            ("📦 Produits", stats['total_produits'], "#3498db"),
-            ("💰 Valeur Stock", f"{stats['valeur_stock']:,.2f}DH", "#2ecc71"),
-            ("⚠️ Alertes Stock", stats['alertes_stock'], "#e74c3c"),
-            ("🛒 Ventes du Mois", stats['ventes_mois'], "#e67e22"),
+            ("Produits", stats['total_produits'], "#3498db"),
+            ("Valeur Stock", f"{stats['valeur_stock']:,.2f}€", "#2ecc71"),
+            ("Ventes du Mois", stats['ventes_mois'], "#e67e22"),
         ]
         
         for text, value, color in cards_data:
-            card = self.create_stat_card(cards_frame, text, value, color)
+            card = tk.Frame(cards_frame, bg=color, padx=20, pady=15, relief='raised', bd=1)
+            tk.Label(card, text=text, font=("Arial", 12, "bold"), bg=color, fg="white").pack()
+            tk.Label(card, text=str(value), font=("Arial", 24, "bold"), bg=color, fg="white").pack()
             card.pack(side='left', padx=10, expand=True, fill='both')
     
-    def create_stat_card(self, parent, title, value, color):
-        """Créer une carte de statistique"""
-        card = tk.Frame(parent, bg=color, padx=20, pady=15, relief='raised', bd=1)
-        
-        tk.Label(card, text=title, font=("Arial", 12, "bold"),
-                bg=color, fg="white").pack()
-        tk.Label(card, text=str(value), font=("Arial", 24, "bold"),
-                bg=color, fg="white").pack()
-        
-        return card
+    def create_timeseries_graph(self, parent):
+        """Deux graphiques côte à côte, 2 courbes chacun: (Produits vs Fournisseurs) et (Achats vs Ventes)."""
+        frame = tk.Frame(parent, bg="#ecf0f1")
+        frame.pack(fill='both', expand=True, pady=20)
+
+        tk.Label(frame, text="Évolution sur 30 jours", font=("Arial", 16, "bold"), fg="#2c3e50", bg="#ecf0f1").pack(anchor='w', pady=(0, 10))
+
+        labels, series = self.get_dashboard_timeseries_data(days=30)
+
+        # Indices pour x et espacement des ticks
+        x_idx = list(range(len(labels)))
+        tick_step = max(1, len(labels) // 10)  # ~10 labels max
+
+        # Créer 2 graphes côte à côte
+        fig, axes = plt.subplots(1, 2, figsize=(13, 5), dpi=110)
+        fig.patch.set_facecolor('#ecf0f1')
+
+        color_map = {
+            'Produits ajoutés': '#1f77b4',
+            'Fournisseurs ajoutés': '#9467bd',
+            'Achats': '#2ca02c',
+            'Ventes': '#ff7f0e',
+        }
+
+        # Gauche: Produits vs Fournisseurs
+        ax_left = axes[0]
+        ax_left.set_facecolor('#ffffff')
+        ax_left.grid(True, linestyle='--', alpha=0.5)
+        ax_left.plot(x_idx, series.get('Produits ajoutés', []), label='Produits ajoutés', marker='o', linewidth=2, color=color_map['Produits ajoutés'])
+        ax_left.plot(x_idx, series.get('Fournisseurs ajoutés', []), label='Fournisseurs ajoutés', marker='o', linewidth=2, color=color_map['Fournisseurs ajoutés'])
+        ax_left.set_title('Produits vs Fournisseurs', fontweight='bold')
+        ax_left.set_xlabel('Date')
+        ax_left.set_ylabel('Nombre')
+        ax_left.set_xticks(x_idx[::tick_step])
+        ax_left.set_xticklabels(labels[::tick_step], rotation=45)
+        ax_left.legend(loc='upper left')
+
+        # Droite: Achats vs Ventes
+        ax_right = axes[1]
+        ax_right.set_facecolor('#ffffff')
+        ax_right.grid(True, linestyle='--', alpha=0.5)
+        ax_right.plot(x_idx, series.get('Achats', []), label='Achats', marker='o', linewidth=2, color=color_map['Achats'])
+        ax_right.plot(x_idx, series.get('Ventes', []), label='Ventes', marker='o', linewidth=2, color=color_map['Ventes'])
+        ax_right.set_title('Achats vs Ventes', fontweight='bold')
+        ax_right.set_xlabel('Date')
+        ax_right.set_ylabel('Nombre')
+        ax_right.set_xticks(x_idx[::tick_step])
+        ax_right.set_xticklabels(labels[::tick_step], rotation=45)
+        ax_right.legend(loc='upper left')
+
+        plt.tight_layout()
+
+        canvas = FigureCanvasTkAgg(fig, master=frame)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill='both', expand=True)
     
-    def create_alerts(self, parent):
-        """Créer la section des alertes"""
-        alert_frame = tk.Frame(parent, bg="#ecf0f1")
-        alert_frame.pack(fill='both', expand=True, pady=20)
-        
-        tk.Label(alert_frame, text="📢 Alertes Stock Bas", 
-                font=("Arial", 16, "bold"), fg="#2c3e50", bg="#ecf0f1"
-                ).pack(anchor='w', pady=(0, 10))
-        
-        # Treeview pour les alertes
-        columns = ("produit", "quantite", "seuil", "statut")
-        tree = ttk.Treeview(alert_frame, columns=columns, show='headings', height=8)
-        
-        tree.heading("produit", text="Produit")
-        tree.heading("quantite", text="Quantité")
-        tree.heading("seuil", text="Seuil Alerte")
-        tree.heading("statut", text="Statut")
-        
-        tree.column("produit", width=300)
-        tree.column("quantite", width=100)
-        tree.column("seuil", width=100)
-        tree.column("statut", width=150)
-        
-        # Remplir avec les données
+    def get_stock_evolution_data(self):
+        """Récupère l'historique des produits en alerte sur 30 jours"""
         conn = db.get_connection()
         cursor = conn.cursor()
-        cursor.execute('''
-            SELECT p.nom, p.quantite, p.seuil_alerte,
-                   CASE 
-                       WHEN p.quantite = 0 THEN 'RUPTURE'
-                       WHEN p.quantite <= p.seuil_alerte THEN 'STOCK BAS'
-                   END as statut
-            FROM produits p
-            WHERE p.quantite <= p.seuil_alerte
-            ORDER BY p.quantite ASC
-        ''')
         
-        for row in cursor.fetchall():
-            tree.insert('', tk.END, values=row)
+        # 1. Produits en alerte
+        cursor.execute("""
+            SELECT id, nom FROM produits
+            WHERE quantite <= seuil_alerte
+            ORDER BY quantite ASC
+        """)
+        alertes = cursor.fetchall()
+        if not alertes:
+            conn.close()
+            return {}
         
+        produit_ids = [p[0] for p in alertes]
+        noms = {p[0]: p[1] for p in alertes}
+        
+        # 2. Historique
+        placeholders = ','.join('?' for _ in produit_ids)
+        cursor.execute(f"""
+            SELECT produit_id, date_change, quantite_apres
+            FROM stock_history
+            WHERE produit_id IN ({placeholders})
+              AND date_change >= date('now', '-30 days')
+            ORDER BY date_change
+        """, produit_ids)
+        
+        rows = cursor.fetchall()
         conn.close()
         
-        scrollbar = ttk.Scrollbar(alert_frame, orient=tk.VERTICAL, command=tree.yview)
-        tree.configure(yscrollcommand=scrollbar.set)
+        # 3. Construire les données
+        data = defaultdict(lambda: [None] * 30)
+        for prod_id, date_str, qty in rows:
+            try:
+                dt = datetime.strptime(date_str.split('.')[0], "%Y-%m-%d %H:%M:%S")
+                days_ago = (datetime.now() - dt).days
+                if 0 <= days_ago < 30:
+                    data[prod_id][29 - days_ago] = qty
+            except:
+                continue
         
-        tree.pack(side='left', fill='both', expand=True)
-        scrollbar.pack(side='right', fill='y')
+        # Remplir les trous
+        result = {}
+        for prod_id, values in data.items():
+            filled = []
+            last = None
+            for v in values:
+                if v is not None:
+                    last = v
+                filled.append(last if last is not None else 0)
+            result[noms[prod_id]] = filled
+        
+        return result
+
+    def get_dashboard_timeseries_data(self, days=30):
+        """Retourne labels (dates) et séries (dict name -> liste de valeurs) pour 30 jours.
+
+        Séries:
+          - Produits ajoutés par jour (table produits.date_creation)
+          - Fournisseurs ajoutés par jour (table fournisseurs.date_creation)
+          - Achats terminés par jour (table achats.date_achat, statut='termine')
+          - Ventes terminées par jour (table ventes.date_vente, statut='termine')
+        """
+        end_dt = datetime.now()
+        start_dt = end_dt - timedelta(days=days - 1)
+        labels = [(start_dt + timedelta(days=i)).strftime('%d/%m') for i in range(days)]
+
+        # Préparer les bacs par date ISO (YYYY-MM-DD)
+        date_keys = [(start_dt + timedelta(days=i)).strftime('%Y-%m-%d') for i in range(days)]
+        produits_map = {k: 0 for k in date_keys}
+        fournisseurs_map = {k: 0 for k in date_keys}
+        achats_map = {k: 0 for k in date_keys}
+        ventes_map = {k: 0 for k in date_keys}
+
+        conn = db.get_connection()
+        c = conn.cursor()
+
+        # Produits ajoutés
+        c.execute(
+            """
+            SELECT strftime('%Y-%m-%d', date_creation) as d, COUNT(*)
+            FROM produits
+            WHERE date_creation >= date(?) AND date_creation <= date(?)
+            GROUP BY d
+            """,
+            (start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d')),
+        )
+        for d, count in c.fetchall():
+            if d in produits_map:
+                produits_map[d] = count
+
+        # Fournisseurs ajoutés
+        c.execute(
+            """
+            SELECT strftime('%Y-%m-%d', date_creation) as d, COUNT(*)
+            FROM fournisseurs
+            WHERE date_creation >= date(?) AND date_creation <= date(?)
+            GROUP BY d
+            """,
+            (start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d')),
+        )
+        for d, count in c.fetchall():
+            if d in fournisseurs_map:
+                fournisseurs_map[d] = count
+
+        # Achats terminés
+        c.execute(
+            """
+            SELECT strftime('%Y-%m-%d', date_achat) as d, COUNT(*)
+            FROM achats
+            WHERE statut='termine' AND date_achat >= date(?) AND date_achat <= date(?)
+            GROUP BY d
+            """,
+            (start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d')),
+        )
+        for d, count in c.fetchall():
+            if d in achats_map:
+                achats_map[d] = count
+
+        # Ventes terminées
+        c.execute(
+            """
+            SELECT strftime('%Y-%m-%d', date_vente) as d, COUNT(*)
+            FROM ventes
+            WHERE statut='termine' AND date_vente >= date(?) AND date_vente <= date(?)
+            GROUP BY d
+            """,
+            (start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d')),
+        )
+        for d, count in c.fetchall():
+            if d in ventes_map:
+                ventes_map[d] = count
+
+        conn.close()
+
+        # Ordonner selon labels
+        to_values = lambda m: [m[dk] for dk in date_keys]
+        series = {
+            'Produits ajoutés': to_values(produits_map),
+            'Achats': to_values(achats_map),
+            'Fournisseurs ajoutés': to_values(fournisseurs_map),
+            'Ventes': to_values(ventes_map),
+        }
+
+        return labels, series
     
     def get_stats(self):
-        """Obtenir les statistiques"""
         conn = db.get_connection()
         cursor = conn.cursor()
         
-        # Total produits
         cursor.execute("SELECT COUNT(*) FROM produits")
         total_produits = cursor.fetchone()[0]
         
-        # Valeur du stock
         cursor.execute("SELECT SUM(quantite * prix_achat) FROM produits")
         valeur_stock = cursor.fetchone()[0] or 0
         
-        # Alertes stock
-        cursor.execute("SELECT COUNT(*) FROM produits WHERE quantite <= seuil_alerte")
-        alertes_stock = cursor.fetchone()[0]
-        
-        # Ventes du mois
-        cursor.execute('''
+        cursor.execute("""
             SELECT COUNT(*) FROM ventes 
             WHERE strftime('%Y-%m', date_vente) = strftime('%Y-%m', 'now')
-        ''')
+        """)
         ventes_mois = cursor.fetchone()[0]
         
         conn.close()
@@ -228,11 +339,8 @@ class DashboardView:
         return {
             'total_produits': total_produits,
             'valeur_stock': valeur_stock,
-            'alertes_stock': alertes_stock,
             'ventes_mois': ventes_mois
         }
     
     def load_stats(self):
-        """Charger les statistiques (pour mise à jour)"""
-        # Peut être utilisé pour rafraîchir les stats
         pass

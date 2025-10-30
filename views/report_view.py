@@ -1,988 +1,784 @@
-# views/report_view.py
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 from datetime import datetime, timedelta
 import sqlite3
 from database import db
 import pandas as pd
-from tkinter import filedialog
-import os
+from reportlab.lib.pagesizes import A4
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
-from reportlab.lib.units import inch
-from io import BytesIO
+from reportlab.lib.units import cm
+import logging
 
-class ModernReportView:
-    def __init__(self, parent_frame, user_role):
+class ReportView:
+    def __init__(self, parent_frame, user_role="admin"):
         self.parent_frame = parent_frame
         self.user_role = user_role
-        self.date_debut_var = tk.StringVar()
-        self.date_fin_var = tk.StringVar()
-        self.report_type_var = tk.StringVar(value="stock")
-        
-        # Définir les dates par défaut (mois en cours)
-        today = datetime.now()
-        first_day = today.replace(day=1)
-        self.date_debut_var.set(first_day.strftime("%Y-%m-%d"))
-        self.date_fin_var.set(today.strftime("%Y-%m-%d"))
-        
+        self.date_debut_var = tk.StringVar(value=(datetime.now().replace(day=1)).strftime("%Y-%m-%d"))
+        self.date_fin_var = tk.StringVar(value=datetime.now().strftime("%Y-%m-%d"))
+        self.report_type_var = tk.StringVar(value="dashboard")
+
         self.setup_ui()
-        self.load_reports()
-    
+        self.load_dashboard()
+
     def setup_ui(self):
-        """Configurer l'interface moderne des rapports"""
-        # Nettoyer le frame parent
         for widget in self.parent_frame.winfo_children():
             widget.destroy()
-        
-        # Configuration du style moderne
-        self.setup_styles()
-        
-        # Conteneur principal avec dégradé visuel
-        main_container = tk.Frame(self.parent_frame, bg="#f8f9fa", relief='flat', bd=0)
-        main_container.pack(fill='both', expand=True, padx=15, pady=15)
-        
-        # Titre et contrôles
-        self.create_modern_header(main_container)
-        
-        # Filtres modernes
-        self.create_modern_filters(main_container)
-        
-        # Cartes de statistiques
-        self.create_stats_cards(main_container)
-        
-        # Conteneur pour le contenu principal
-        content_container = tk.Frame(main_container, bg="#f8f9fa")
-        content_container.pack(fill='both', expand=True, pady=15)
-        
-        # Notebook stylisé
-        self.create_modern_notebook(content_container)
-    
-    def setup_styles(self):
-        """Configurer les styles modernes"""
-        style = ttk.Style()
-        
-        # Configuration du thème moderne
-        style.theme_use('clam')
-        
-        # Style personnalisé pour le notebook
-        style.configure('Modern.TNotebook', 
-                       background="#f8f9fa",
-                       borderwidth=0,
-                       tabmargins=[2, 5, 2, 0])
-        
-        style.configure('Modern.TNotebook.Tab',
-                       padding=[15, 8],
-                       background="#e9ecef",
-                       foreground="#495057",
-                       font=('Arial', 10, 'bold'),
-                       borderwidth=2,
-                       relief='flat')
-        
-        style.map('Modern.TNotebook.Tab',
-                 background=[('selected', '#007bff'), ('active', '#0056b9')],
-                 foreground=[('selected', 'white'), ('active', 'white')])
-        
-    def create_modern_header(self, parent):
-        """Créer l'en-tête moderne"""
-        header = tk.Frame(parent, bg="#ffffff", relief='raised', bd=1, padx=20, pady=15)
-        header.pack(fill='x', pady=(0, 20))
-        
-        # Titre avec icône
-        title_frame = tk.Frame(header, bg="#ffffff")
-        title_frame.pack(side='left', fill='y')
-        
-        tk.Label(title_frame, text="📊 ", font=("Arial", 28), 
-                bg="#ffffff", fg="#007bff").pack(side='left')
-        
-        tk.Label(title_frame, text="Rapports de Gestion de Stock",
-                font=("Arial", 20, "bold"), fg="#2c3e50", bg="#ffffff"
-                ).pack(side='left', padx=(5, 0))
-        
-        # Boutons de contrôle modernes
-        btn_frame = tk.Frame(header, bg="#ffffff")
-        btn_frame.pack(side='right')
-        
-        control_buttons = [
-            ("📈 Générer Rapport", self.generate_report, "#007bff", "#0056b9"),
-            ("🔄 Actualiser", self.load_reports, "#28a745", "#218838"),
-            ("📑 Export PDF", self.export_to_pdf, "#dc3545", "#c82333"),
-            ("📊 Export Excel", self.export_to_excel, "#17a2b8", "#138496")
-        ]
-        
-        for text, command, color, hover_color in control_buttons:
-            btn = HoverButton(btn_frame, text=text, command=command,
-                            font=("Arial", 10, "bold"), 
-                            bg=color, fg="white",
-                            hover_color=hover_color,
-                            active_color=hover_color,
-                            padx=12, pady=8,
-                            border_radius=8)
-            btn.pack(side='left', padx=5)
-    
-    def create_modern_filters(self, parent):
-        """Créer les filtres modernes"""
-        filters_container = tk.Frame(parent, bg="#ffffff", relief='solid', bd=1, padx=20, pady=15)
-        filters_container.pack(fill='x', pady=(0, 15))
-        
-        # Titre de la section filtres
-        tk.Label(filters_container, text="🔍 Filtres du Rapport",
-                font=("Arial", 12, "bold"), bg="#ffffff", fg="#495057"
-                ).pack(anchor='w', pady=(0, 10))
-        
-        # Conteneur pour les contrôles de filtre
-        controls_frame = tk.Frame(filters_container, bg="#ffffff")
-        controls_frame.pack(fill='x')
-        
+
+        main = tk.Frame(self.parent_frame, bg="#f8f9fa")
+        main.pack(fill="both", expand=True, padx=20, pady=20)
+
+        # === HEADER ===
+        header = tk.Frame(main, bg="white", relief="raised", bd=1)
+        header.pack(fill="x", pady=(0, 15))
+        tk.Label(header, text="Rapports & Analyses", font=("Arial", 20, "bold"), bg="white", fg="#2c3e50").pack(side="left", padx=20, pady=15)
+        tk.Button(header, text="Actualiser", bg="#28a745", fg="white", font=("Arial", 9, "bold"),
+                  command=self.refresh).pack(side="right", padx=10, pady=10)
+
+        # === FILTRES ===
+        filters = tk.LabelFrame(main, text="Filtres", bg="white", fg="#495057", font=("Arial", 10, "bold"))
+        filters.pack(fill="x", pady=(0, 15))
+
+        row = tk.Frame(filters, bg="white")
+        row.pack(fill="x", padx=15, pady=10)
+
         # Type de rapport
-        type_frame = tk.Frame(controls_frame, bg="#ffffff")
-        type_frame.pack(side='left', padx=(0, 30))
-        
-        tk.Label(type_frame, text="Type de Rapport:",
-                font=("Arial", 10, "bold"), bg="#ffffff", fg="#6c757d"
-                ).pack(anchor='w')
-        
-        report_types = [
-            ("📦 État du Stock", "stock"),
-            ("📊 Mouvements", "mouvements"),
-            ("⚠️ Alertes Stock", "alertes"),
-            ("💰 Valeur Stock", "valeur")
+        tk.Label(row, text="Rapport :", bg="white", fg="#6c757d").pack(side="left")
+        types = [
+            ("Tableau de bord", "dashboard"),
+            ("Produits", "produits"),
+            ("Ventes", "ventes"),
+            ("Achats", "achats"),
+            ("Mouvements", "mouvements"),
+            ("Utilisateurs", "utilisateurs")
         ]
-        
-        type_btn_frame = tk.Frame(type_frame, bg="#ffffff")
-        type_btn_frame.pack(fill='x', pady=(5, 0))
-        
-        for text, value in report_types:
-            tk.Radiobutton(type_btn_frame, text=text, variable=self.report_type_var,
-                         value=value, bg="#ffffff", fg="#495057",
-                         selectcolor="#e3f2fd",
-                         command=self.load_reports,
-                         font=("Arial", 9)).pack(side='left', padx=(0, 10))
-        
-        # Sélecteur de dates
-        date_frame = tk.Frame(controls_frame, bg="#ffffff")
-        date_frame.pack(side='left', padx=(0, 30))
-        
-        tk.Label(date_frame, text="Période:",
-                font=("Arial", 10, "bold"), bg="#ffffff", fg="#6c757d"
-                ).pack(anchor='w')
-        
-        date_input_frame = tk.Frame(date_frame, bg="#ffffff")
-        date_input_frame.pack(fill='x', pady=(5, 0))
-        
-        # Champs de date avec meilleur style
-        date_style = {"font": ("Arial", 9), "width": 12, "relief": "solid", "bd": 1}
-        
-        tk.Label(date_input_frame, text="Du:", bg="#ffffff").pack(side='left')
-        start_entry = tk.Entry(date_input_frame, textvariable=self.date_debut_var, **date_style)
-        start_entry.pack(side='left', padx=5)
-        
-        tk.Label(date_input_frame, text="Au:", bg="#ffffff").pack(side='left', padx=(10, 0))
-        end_entry = tk.Entry(date_input_frame, textvariable=self.date_fin_var, **date_style)
-        end_entry.pack(side='left', padx=5)
-        
-        # Périodes rapides
-        quick_frame = tk.Frame(controls_frame, bg="#ffffff")
-        quick_frame.pack(side='left')
-        
-        tk.Label(quick_frame, text="Périodes Rapides:",
-                font=("Arial", 10, "bold"), bg="#ffffff", fg="#6c757d"
-                ).pack(anchor='w')
-        
-        quick_btn_frame = tk.Frame(quick_frame, bg="#ffffff")
-        quick_btn_frame.pack(fill='x', pady=(5, 0))
-        
-        periods = [
-            ("Aujourd'hui", 0),
-            ("7 jours", 7),
-            ("30 jours", 30),
-            ("Ce mois", "month")
-        ]
-        
-        for text, days in periods:
-            btn = HoverButton(quick_btn_frame, text=text,
-                            command=lambda d=days: self.set_period(d),
-                            bg="#6c757d", fg="white",
-                            hover_color="#5a6268",
-                            font=("Arial", 8),
-                            padx=8, pady=4,
-                            border_radius=6)
-            btn.pack(side='left', padx=2)
-    
-    def create_stats_cards(self, parent):
-        """Créer les cartes de statistiques modernes"""
-        stats_frame = tk.Frame(parent, bg="#f8f9fa")
-        stats_frame.pack(fill='x', pady=(0, 15))
-        
-        # Obtenir les statistiques
-        stats = self.get_global_stats()
-        
-        # Données des cartes avec icônes et couleurs
-        stats_data = [
-            ("📦", "Produits en Stock", f"{stats['total_produits']:,}", "#007bff", "Nombre total de produits"),
-            ("💰", "Valeur Stock", f"{stats['valeur_stock']:,.2f} DH", "#28a745", "Valeur totale du stock"),
-            ("⚠️", "Alertes", f"{stats['nb_alertes']}", "#dc3545", "Produits en alerte"),
-            ("📊", "Mouvements", f"{stats['nb_mouvements']}", "#ffc107", "Mouvements ce mois")
-        ]
-        
-        for icon, title, value, color, description in stats_data:
-            card = self.create_stat_card(stats_frame, icon, title, value, color, description)
-            card.pack(side='left', expand=True, fill='both', padx=8)
-    
-    def create_stat_card(self, parent, icon, title, value, color, description):
-        """Créer une carte de statistique individuelle"""
-        card = tk.Frame(parent, bg="white", relief='raised', bd=1, padx=15, pady=12)
-        
-        # En-tête de la carte
-        header_frame = tk.Frame(card, bg="white")
-        header_frame.pack(fill='x')
-        
-        # Icône
-        tk.Label(header_frame, text=icon, font=("Arial", 16), 
-                bg="white", fg=color).pack(side='left')
-        
-        # Titre
-        tk.Label(header_frame, text=title, font=("Arial", 10, "bold"),
-                bg="white", fg="#6c757d").pack(side='left', padx=(5, 0))
-        
-        # Valeur principale
-        tk.Label(card, text=value, font=("Arial", 18, "bold"),
-                bg="white", fg=color).pack(pady=(5, 0))
-        
-        # Description
-        tk.Label(card, text=description, font=("Arial", 8),
-                bg="white", fg="#adb5bd").pack(pady=(2, 0))
-        
-        return card
-    
-    def create_modern_notebook(self, parent):
-        """Créer le notebook moderne avec onglets"""
-        # Frame pour le notebook
-        notebook_frame = tk.Frame(parent, bg="#f8f9fa")
-        notebook_frame.pack(fill='both', expand=True)
-        
-        # Créer le notebook avec style personnalisé
-        self.notebook = ttk.Notebook(notebook_frame, style='Modern.TNotebook')
-        self.notebook.pack(fill='both', expand=True)
-        
-        # Onglets
-        self.create_stock_tab()
-        self.create_mouvements_tab()
-        self.create_alertes_tab()
-        self.create_valeur_tab()
-    
-    def create_stock_tab(self):
-        """Créer l'onglet état du stock"""
-        self.stock_frame = tk.Frame(self.notebook, bg="#ffffff")
-        self.notebook.add(self.stock_frame, text="📦 État du Stock")
-        
-        # Conteneur principal avec scroll
-        self.create_scrollable_container(self.stock_frame)
-    
-    def create_mouvements_tab(self):
-        """Créer l'onglet mouvements"""
-        self.mouvements_frame = tk.Frame(self.notebook, bg="#ffffff")
-        self.notebook.add(self.mouvements_frame, text="📊 Mouvements")
-        
-        self.create_scrollable_container(self.mouvements_frame)
-    
-    def create_alertes_tab(self):
-        """Créer l'onglet alertes"""
-        self.alertes_frame = tk.Frame(self.notebook, bg="#ffffff")
-        self.notebook.add(self.alertes_frame, text="⚠️ Alertes")
-        
-        self.create_scrollable_container(self.alertes_frame)
-    
-    def create_valeur_tab(self):
-        """Créer l'onglet valeur du stock"""
-        self.valeur_frame = tk.Frame(self.notebook, bg="#ffffff")
-        self.notebook.add(self.valeur_frame, text="💰 Valeur Stock")
-        
-        self.create_scrollable_container(self.valeur_frame)
-    
-    def create_scrollable_container(self, parent):
-        """Créer un conteneur scrollable"""
-        # Frame principal
-        main_frame = tk.Frame(parent, bg="#ffffff")
-        main_frame.pack(fill='both', expand=True)
-        
-        # Canvas et scrollbar
-        canvas = tk.Canvas(main_frame, bg="#ffffff", highlightthickness=0)
-        scrollbar = ttk.Scrollbar(main_frame, orient="vertical", command=canvas.yview)
-        
-        # Frame pour le contenu
-        content_frame = tk.Frame(canvas, bg="#ffffff")
-        
-        # Configuration du scrolling
-        canvas.configure(yscrollcommand=scrollbar.set)
-        canvas.create_window((0, 0), window=content_frame, anchor="nw", width=canvas.winfo_width())
-        
-        def configure_scroll_region(event):
-            canvas.configure(scrollregion=canvas.bbox("all"))
-        
-        def configure_canvas(event):
-            canvas.itemconfig(1, width=event.width)
-        
-        content_frame.bind("<Configure>", configure_scroll_region)
-        canvas.bind("<Configure>", configure_canvas)
-        
-        # Placement
-        scrollbar.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        
-        return content_frame
-    
-    def load_reports(self):
-        """Charger les rapports selon le type sélectionné"""
-        try:
-            report_type = self.report_type_var.get()
-            
-            if report_type == "stock":
-                self.load_stock_report()
-            elif report_type == "mouvements":
-                self.load_mouvements_report()
-            elif report_type == "alertes":
-                self.load_alertes_report()
-            elif report_type == "valeur":
-                self.load_valeur_report()
-                
-        except Exception as e:
-            messagebox.showerror("Erreur", f"Erreur lors du chargement du rapport: {str(e)}")
-    
-    def load_stock_report(self):
-        """Charger le rapport d'état du stock"""
-        # Nettoyer l'onglet
-        for widget in self.stock_frame.winfo_children():
-            widget.destroy()
+        for text, val in types:
+            tk.Radiobutton(row, text=text, variable=self.report_type_var, value=val, bg="white",
+                           command=self.on_report_change).pack(side="left", padx=5)
 
-        content_frame = self.create_scrollable_container(self.stock_frame)
+        # Période
+        tk.Label(row, text=" | Période :", bg="white", fg="#6c757d").pack(side="left", padx=(20, 5))
+        tk.Entry(row, textvariable=self.date_debut_var, width=12).pack(side="left", padx=2)
+        tk.Label(row, text="→", bg="white").pack(side="left")
+        tk.Entry(row, textvariable=self.date_fin_var, width=12).pack(side="left", padx=2)
 
-        # Titre
-        title_label = tk.Label(content_frame, text="📦 État du Stock - Inventaire Complet",
-                               font=("Arial", 16, "bold"), bg="#ffffff", fg="#2c3e50")
-        title_label.pack(pady=20)
+        # Boutons rapides
+        for txt, days in [("Aujourd'hui", 0), ("7j", 7), ("30j", 30), ("Mois", "month")]:
+            tk.Button(row, text=txt, width=5, command=lambda d=days: self.set_period(d)).pack(side="left", padx=2)
 
-        conn = db.get_connection()
-        cursor = conn.cursor()
+        # === ACTIONS ===
+        actions = tk.Frame(main, bg="#f8f9fa")
+        actions.pack(fill="x", pady=(0, 15))
+        tk.Button(actions, text="PDF", bg="#dc3545", fg="white", font=("Arial", 10, "bold"),
+                  command=self.export_pdf).pack(side="right", padx=5)
+        tk.Button(actions, text="Excel", bg="#17a2b8", fg="white", font=("Arial", 10, "bold"),
+                  command=self.export_excel).pack(side="right", padx=5)
 
-        try:
-            # Récupérer les produits
-            cursor.execute("""
-                SELECT p.reference, p.nom, p.quantite, p.seuil_alerte, p.prix_achat, p.prix_vente,
-                       c.nom as categorie
-                FROM produits p
-                LEFT JOIN categories c ON p.id_categorie = c.id
-                ORDER BY p.nom
-            """)
+        # === CONTENU ===
+        self.content = tk.Frame(main, bg="white", relief="sunken", bd=1)
+        self.content.pack(fill="both", expand=True)
 
-            produits_raw = cursor.fetchall()
+    def on_report_change(self):
+        self.load_content()
 
-            produits = []
-            for p in produits_raw:
-                valeur_stock = (p['quantite'] or 0) * (p['prix_achat'] or 0)
-                if p['quantite'] == 0:
-                    etat = 'Rupture'
-                elif p['quantite'] <= (p['seuil_alerte'] or 0):
-                    etat = 'Alerte'
-                else:
-                    etat = 'Normal'
-
-                produits.append({
-                    'reference': p['reference'],
-                    'nom': p['nom'],
-                    'categorie': p['categorie'],
-                    'quantite': p['quantite'],
-                    'seuil_alerte': p['seuil_alerte'],
-                    'prix_achat': p['prix_achat'],
-                    'prix_vente': p['prix_vente'],
-                    'valeur_stock': valeur_stock,
-                    'etat_stock': etat
-                })
-
-            if produits:
-                # Créer le tableau
-                self.create_stock_table(content_frame, produits)
-
-                # Résumé
-                self.create_stock_summary(content_frame, produits)
-            else:
-                self.show_no_data_message(content_frame, "produits en stock")
-
-        except Exception as e:
-            messagebox.showerror("Erreur", f"Erreur lors du chargement du stock: {str(e)}")
-        finally:
-            conn.close()
-    
-    def create_stock_table(self, parent, produits):
-        """Créer le tableau de l'état du stock"""
-        # Frame pour le tableau
-        table_frame = tk.Frame(parent, bg="#ffffff")
-        table_frame.pack(fill='both', expand=True, padx=20, pady=10)
-        
-        # Créer le treeview
-        columns = ("ref", "nom", "categorie", "quantite", "seuil", "prix_achat", "prix_vente", "valeur", "etat")
-        tree = ttk.Treeview(table_frame, columns=columns, show='headings', height=20)
-        
-        # Définir les en-têtes
-        tree.heading("ref", text="Référence")
-        tree.heading("nom", text="Nom du Produit")
-        tree.heading("categorie", text="Catégorie")
-        tree.heading("quantite", text="Quantité")
-        tree.heading("seuil", text="Seuil Alerte")
-        tree.heading("prix_achat", text="Prix Achat (DH)")
-        tree.heading("prix_vente", text="Prix Vente (DH)")
-        tree.heading("valeur", text="Valeur Stock (DH)")
-        tree.heading("etat", text="État")
-        
-        # Définir les largeurs
-        tree.column("ref", width=100)
-        tree.column("nom", width=200)
-        tree.column("categorie", width=120)
-        tree.column("quantite", width=80)
-        tree.column("seuil", width=80)
-        tree.column("prix_achat", width=100)
-        tree.column("prix_vente", width=100)
-        tree.column("valeur", width=120)
-        tree.column("etat", width=80)
-        
-        # Configurer les tags pour les couleurs
-        tree.tag_configure('Rupture', background='#ffebee', foreground='#dc3545')
-        tree.tag_configure('Alerte', background='#fff3cd', foreground='#856404')
-        tree.tag_configure('Normal', background='#ffffff')
-        
-        # Ajouter les données
-        total_valeur = 0
-        for produit in produits:
-            etat = produit['etat_stock']
-            valeur_stock = float(produit['valeur_stock'] or 0)
-            total_valeur += valeur_stock
-            
-            tree.insert("", "end", values=(
-                produit['reference'],
-                produit['nom'],
-                produit['categorie'] or 'Non catégorisé',
-                produit['quantite'],
-                produit['seuil_alerte'],
-                f"{produit['prix_achat']:,.2f}" if produit['prix_achat'] else "0.00",
-                f"{produit['prix_vente']:,.2f}" if produit['prix_vente'] else "0.00",
-                f"{valeur_stock:,.2f}",
-                etat
-            ), tags=(etat,))
-        
-        # Scrollbar
-        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=scrollbar.set)
-        
-        # Placement
-        scrollbar.pack(side="right", fill="y")
-        tree.pack(side="left", fill="both", expand=True)
-        
-        # Sauvegarder le total pour les statistiques
-        self.total_valeur_stock = total_valeur
-    
-    def create_stock_summary(self, parent, produits):
-        """Créer le résumé du stock"""
-        summary_frame = tk.Frame(parent, bg="#f8f9fa", relief='solid', bd=1, padx=20, pady=15)
-        summary_frame.pack(fill='x', padx=20, pady=10)
-        
-        # Calculer les statistiques
-        total_produits = len(produits)
-        produits_rupture = sum(1 for p in produits if p['quantite'] == 0)
-        produits_alerte = sum(1 for p in produits if 0 < p['quantite'] <= p['seuil_alerte'])
-        produits_normal = total_produits - produits_rupture - produits_alerte
-        
-        # Afficher les statistiques
-        stats_text = f"""
-📊 Résumé du Stock:
-• Total produits: {total_produits:,}
-• Produits en rupture: {produits_rupture:,}
-• Produits en alerte: {produits_alerte:,}
-• Produits en stock normal: {produits_normal:,}
-• Valeur totale du stock: {self.total_valeur_stock:,.2f} DH
-"""
-        
-        summary_label = tk.Label(summary_frame, text=stats_text, 
-                               font=("Arial", 11), bg="#f8f9fa", fg="#495057",
-                               justify='left')
-        summary_label.pack(anchor='w')
-    
-    def load_mouvements_report(self):
-        """Charger le rapport des mouvements de stock"""
-        for widget in self.mouvements_frame.winfo_children():
-            widget.destroy()
-        
-        content_frame = self.create_scrollable_container(self.mouvements_frame)
-        
-        # Titre
-        title_label = tk.Label(content_frame, text="📊 Mouvements de Stock",
-                              font=("Arial", 16, "bold"), bg="#ffffff", fg="#2c3e50")
-        title_label.pack(pady=20)
-        
-        conn = db.get_connection()
-        cursor = conn.cursor()
-        
-        try:
-            # Mouvements des 30 derniers jours
-            cursor.execute("""
-                SELECT 
-                    type_mouvement,
-                    produit_id,
-                    quantite,
-                    date_mouvement,
-                    reference_document,
-                    p.nom as produit_nom
-                FROM mouvements_stock m
-                JOIN produits p ON m.produit_id = p.id
-                WHERE date_mouvement >= date('now', '-30 days')
-                ORDER BY date_mouvement DESC
-            """)
-            
-            mouvements = cursor.fetchall()
-            
-            if mouvements:
-                self.create_mouvements_table(content_frame, mouvements)
-            else:
-                self.show_no_data_message(content_frame, "mouvements de stock")
-                
-        except Exception as e:
-            messagebox.showerror("Erreur", f"Erreur lors du chargement des mouvements: {str(e)}")
-        finally:
-            conn.close()
-    
-    def create_mouvements_table(self, parent, mouvements):
-        """Créer le tableau des mouvements"""
-        table_frame = tk.Frame(parent, bg="#ffffff")
-        table_frame.pack(fill='both', expand=True, padx=20, pady=10)
-        
-        columns = ("date", "type", "produit", "quantite", "document")
-        tree = ttk.Treeview(table_frame, columns=columns, show='headings', height=15)
-        
-        tree.heading("date", text="Date")
-        tree.heading("type", text="Type")
-        tree.heading("produit", text="Produit")
-        tree.heading("quantite", text="Quantité")
-        tree.heading("document", text="Document")
-        
-        tree.column("date", width=120)
-        tree.column("type", width=100)
-        tree.column("produit", width=200)
-        tree.column("quantite", width=80)
-        tree.column("document", width=120)
-        
-        # Tags pour les types de mouvements
-        tree.tag_configure('ENTREE', background='#e8f5e8')
-        tree.tag_configure('SORTIE', background='#ffeaea')
-        
-        for mouvement in mouvements:
-            type_mvt = mouvement['type_mouvement']
-            quantite = mouvement['quantite']
-            signe = "+" if type_mvt == 'ENTREE' else "-"
-            
-            tree.insert("", "end", values=(
-                mouvement['date_mouvement'],
-                type_mvt,
-                mouvement['produit_nom'],
-                f"{signe}{quantite}",
-                mouvement['reference_document'] or 'N/A'
-            ), tags=(type_mvt,))
-        
-        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=scrollbar.set)
-        
-        scrollbar.pack(side="right", fill="y")
-        tree.pack(side="left", fill="both", expand=True)
-    
-    def load_alertes_report(self):
-        """Charger le rapport des alertes de stock"""
-        for widget in self.alertes_frame.winfo_children():
-            widget.destroy()
-        
-        content_frame = self.create_scrollable_container(self.alertes_frame)
-        
-        # Titre
-        title_label = tk.Label(content_frame, text="⚠️ Alertes de Stock - Produits à Réapprovisionner",
-                              font=("Arial", 16, "bold"), bg="#ffffff", fg="#2c3e50")
-        title_label.pack(pady=20)
-        
-        conn = db.get_connection()
-        cursor = conn.cursor()
-        
-        try:
-            cursor.execute("""
-                SELECT 
-                    reference,
-                    nom,
-                    quantite,
-                    seuil_alerte,
-                    prix_achat,
-                    prix_vente,
-                    (quantite * prix_achat) as valeur_stock,
-                    CASE 
-                        WHEN quantite = 0 THEN 'RUPTURE'
-                        ELSE 'ALERTE'
-                    END as niveau_alerte
-                FROM produits
-                WHERE quantite <= seuil_alerte
-                ORDER BY quantite ASC, niveau_alerte DESC
-            """)
-            
-            alertes = cursor.fetchall()
-            
-            if alertes:
-                self.create_alertes_table(content_frame, alertes)
-            else:
-                # Message de succès - pas d'alertes
-                success_frame = tk.Frame(content_frame, bg="#ffffff")
-                success_frame.pack(expand=True, fill='both', padx=50, pady=50)
-                
-                tk.Label(success_frame, text="✅", font=("Arial", 48),
-                        bg="#ffffff", fg="#28a745").pack(pady=(0, 20))
-                
-                tk.Label(success_frame, text="Aucune Alerte de Stock",
-                        font=("Arial", 16, "bold"), bg="#ffffff", fg="#28a745"
-                        ).pack(pady=(0, 10))
-                
-                tk.Label(success_frame, text="Tous les produits ont un stock suffisant",
-                        font=("Arial", 11), bg="#ffffff", fg="#6c757d").pack()
-                
-        except Exception as e:
-            messagebox.showerror("Erreur", f"Erreur lors du chargement des alertes: {str(e)}")
-        finally:
-            conn.close()
-    
-    def create_alertes_table(self, parent, alertes):
-        """Créer le tableau des alertes"""
-        table_frame = tk.Frame(parent, bg="#ffffff")
-        table_frame.pack(fill='both', expand=True, padx=20, pady=10)
-        
-        columns = ("ref", "produit", "stock", "seuil", "niveau", "valeur", "action")
-        tree = ttk.Treeview(table_frame, columns=columns, show='headings', height=15)
-        
-        tree.heading("ref", text="Référence")
-        tree.heading("produit", text="Produit")
-        tree.heading("stock", text="Stock Actuel")
-        tree.heading("seuil", text="Seuil Alerte")
-        tree.heading("niveau", text="Niveau")
-        tree.heading("valeur", text="Valeur Stock (DH)")
-        tree.heading("action", text="Action Requise")
-        
-        tree.column("ref", width=100)
-        tree.column("produit", width=200)
-        tree.column("stock", width=100)
-        tree.column("seuil", width=100)
-        tree.column("niveau", width=100)
-        tree.column("valeur", width=120)
-        tree.column("action", width=150)
-        
-        tree.tag_configure('RUPTURE', background='#ffebee', foreground='#dc3545')
-        tree.tag_configure('ALERTE', background='#fff3cd', foreground='#856404')
-        
-        for alerte in alertes:
-            niveau = alerte['niveau_alerte']
-            stock = alerte['quantite']
-            seuil = alerte['seuil_alerte']
-            valeur = float(alerte['valeur_stock'] or 0)
-            
-            if niveau == 'RUPTURE':
-                action = 'RÉAPPROVISIONNEMENT URGENT'
-            else:
-                action = f'Commander {seuil * 2 - stock} unités'
-            
-            tree.insert("", "end", values=(
-                alerte['reference'],
-                alerte['nom'],
-                stock,
-                seuil,
-                niveau,
-                f"{valeur:,.2f}",
-                action
-            ), tags=(niveau,))
-        
-        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=scrollbar.set)
-        
-        scrollbar.pack(side="right", fill="y")
-        tree.pack(side="left", fill="both", expand=True)
-    
-    def load_valeur_report(self):
-        """Charger le rapport de valeur du stock"""
-        for widget in self.valeur_frame.winfo_children():
-            widget.destroy()
-        
-        content_frame = self.create_scrollable_container(self.valeur_frame)
-        
-        # Titre
-        title_label = tk.Label(content_frame, text="💰 Valeur du Stock par Catégorie",
-                              font=("Arial", 16, "bold"), bg="#ffffff", fg="#2c3e50")
-        title_label.pack(pady=20)
-        
-        conn = db.get_connection()
-        cursor = conn.cursor()
-        
-        try:
-            cursor.execute("""
-                SELECT 
-                    c.nom as categorie,
-                    COUNT(p.id) as nb_produits,
-                    SUM(p.quantite) as total_quantite,
-                    SUM(p.quantite * p.prix_achat) as valeur_totale,
-                    AVG(p.prix_achat) as prix_moyen
-                FROM produits p
-                LEFT JOIN categories c ON p.categorie_id = c.id
-                GROUP BY c.id, c.nom
-                ORDER BY valeur_totale DESC
-            """)
-            
-            categories = cursor.fetchall()
-            
-            if categories:
-                self.create_valeur_table(content_frame, categories)
-                self.create_valeur_summary(content_frame, categories)
-            else:
-                self.show_no_data_message(content_frame, "données de valeur")
-                
-        except Exception as e:
-            messagebox.showerror("Erreur", f"Erreur lors du chargement de la valeur: {str(e)}")
-        finally:
-            conn.close()
-    
-    def create_valeur_table(self, parent, categories):
-        """Créer le tableau de valeur par catégorie"""
-        table_frame = tk.Frame(parent, bg="#ffffff")
-        table_frame.pack(fill='both', expand=True, padx=20, pady=10)
-        
-        columns = ("categorie", "nb_produits", "total_quantite", "prix_moyen", "valeur_totale", "pourcentage")
-        tree = ttk.Treeview(table_frame, columns=columns, show='headings', height=12)
-        
-        tree.heading("categorie", text="Catégorie")
-        tree.heading("nb_produits", text="Nb Produits")
-        tree.heading("total_quantite", text="Quantité Totale")
-        tree.heading("prix_moyen", text="Prix Moyen (DH)")
-        tree.heading("valeur_totale", text="Valeur Totale (DH)")
-        tree.heading("pourcentage", text="% du Total")
-        
-        tree.column("categorie", width=150)
-        tree.column("nb_produits", width=100)
-        tree.column("total_quantite", width=120)
-        tree.column("prix_moyen", width=120)
-        tree.column("valeur_totale", width=120)
-        tree.column("pourcentage", width=100)
-        
-        # Calculer le total général
-        total_valeur = sum(float(cat['valeur_totale'] or 0) for cat in categories)
-        
-        for categorie in categories:
-            valeur = float(categorie['valeur_totale'] or 0)
-            pourcentage = (valeur / total_valeur * 100) if total_valeur > 0 else 0
-            
-            tree.insert("", "end", values=(
-                categorie['categorie'] or 'Non catégorisé',
-                categorie['nb_produits'],
-                categorie['total_quantite'],
-                f"{float(categorie['prix_moyen'] or 0):,.2f}",
-                f"{valeur:,.2f}",
-                f"{pourcentage:.1f}%"
-            ))
-        
-        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=scrollbar.set)
-        
-        scrollbar.pack(side="right", fill="y")
-        tree.pack(side="left", fill="both", expand=True)
-    
-    def create_valeur_summary(self, parent, categories):
-        """Créer le résumé de valeur"""
-        summary_frame = tk.Frame(parent, bg="#f8f9fa", relief='solid', bd=1, padx=20, pady=15)
-        summary_frame.pack(fill='x', padx=20, pady=10)
-        
-        total_valeur = sum(float(cat['valeur_totale'] or 0) for cat in categories)
-        total_produits = sum(cat['nb_produits'] for cat in categories)
-        total_quantite = sum(cat['total_quantite'] for cat in categories)
-        
-        # Catégorie la plus valuée
-        categorie_max = max(categories, key=lambda x: float(x['valeur_totale'] or 0))
-        
-        stats_text = f"""
-💰 Résumé de Valeur:
-• Valeur totale du stock: {total_valeur:,.2f} DH
-• Nombre total de produits: {total_produits:,}
-• Quantité totale en stock: {total_quantite:,}
-• Catégorie la plus valuée: {categorie_max['categorie'] or 'Non catégorisé'} ({float(categorie_max['valeur_totale'] or 0):,.2f} DH)
-• Valeur moyenne par produit: {total_valeur/total_produits:,.2f} DH
-"""
-        
-        summary_label = tk.Label(summary_frame, text=stats_text, 
-                               font=("Arial", 11), bg="#f8f9fa", fg="#495057",
-                               justify='left')
-        summary_label.pack(anchor='w')
-    
-    def show_no_data_message(self, parent, data_type):
-        """Afficher un message quand il n'y a pas de données"""
-        message_frame = tk.Frame(parent, bg="#ffffff")
-        message_frame.pack(expand=True, fill='both', padx=50, pady=50)
-        
-        tk.Label(message_frame, text="📊", font=("Arial", 48),
-                bg="#ffffff", fg="#6c757d").pack(pady=(0, 20))
-        
-        tk.Label(message_frame, text=f"Aucune Donnée de {data_type}",
-                font=("Arial", 16, "bold"), bg="#ffffff", fg="#6c757d"
-                ).pack(pady=(0, 10))
-        
-        tk.Label(message_frame, text=f"Aucune donnée n'a été trouvée",
-                font=("Arial", 11), bg="#ffffff", fg="#adb5bd").pack()
-    
-    def get_global_stats(self):
-        """Calculer les statistiques globales"""
-        conn = db.get_connection()
-        cursor = conn.cursor()
-        
-        try:
-            # Total produits
-            cursor.execute("SELECT COUNT(*) as total FROM produits")
-            total_produits = cursor.fetchone()['total']
-            
-            # Valeur totale du stock
-            cursor.execute("SELECT SUM(quantite * prix_achat) as valeur FROM produits")
-            valeur_stock = cursor.fetchone()['valeur'] or 0
-            
-            # Nombre d'alertes
-            cursor.execute("SELECT COUNT(*) as alertes FROM produits WHERE quantite <= seuil_alerte")
-            nb_alertes = cursor.fetchone()['alertes']
-            
-            # Nombre de mouvements ce mois (vérifier que la table existe d'abord)
-            if self._table_exists('mouvements_stock'):
-                cursor.execute("""
-                    SELECT COUNT(*) as mouvements 
-                    FROM mouvements_stock 
-                    WHERE strftime('%Y-%m', date_mouvement) = strftime('%Y-%m', 'now')
-                """)
-                nb_mouvements = cursor.fetchone()['mouvements']
-            else:
-                nb_mouvements = 0
-            
-            return {
-                'total_produits': total_produits,
-                'valeur_stock': float(valeur_stock),
-                'nb_alertes': nb_alertes,
-                'nb_mouvements': nb_mouvements
-            }
-            
-        except Exception as e:
-            print(f"Erreur statistiques: {e}")
-            return {'total_produits': 0, 'valeur_stock': 0, 'nb_alertes': 0, 'nb_mouvements': 0}
-        finally:
-            conn.close()
-
-    def _table_exists(self, table_name):
-        """Retourne True si la table existe dans la base SQLite"""
-        try:
-            conn = db.get_connection()
-            cursor = conn.cursor()
-            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table_name,))
-            exists = cursor.fetchone() is not None
-            return exists
-        except Exception:
-            return False
-        finally:
-            try:
-                conn.close()
-            except Exception:
-                pass
-
-    def generate_report(self):
-        """Générer le rapport"""
-        self.load_reports()
-        messagebox.showinfo("Succès", "📊 Rapport généré avec succès !")
-
-    def export_to_pdf(self):
-        """Exporter en PDF"""
-        try:
-            filename = filedialog.asksaveasfilename(
-                defaultextension=".pdf",
-                filetypes=[("PDF files", "*.pdf")],
-                title="Exporter le rapport en PDF"
-            )
-            if filename:
-                messagebox.showinfo("Export PDF", "📑 Rapport exporté en PDF avec succès !")
-        except Exception as e:
-            messagebox.showerror("Erreur", f"Erreur lors de l'export PDF: {str(e)}")
-
-    def export_to_excel(self):
-        """Exporter en Excel"""
-        try:
-            filename = filedialog.asksaveasfilename(
-                defaultextension=".xlsx",
-                filetypes=[("Excel files", "*.xlsx")],
-                title="Exporter le rapport en Excel"
-            )
-            if filename:
-                messagebox.showinfo("Export Excel", "📊 Rapport exporté en Excel avec succès !")
-        except Exception as e:
-            messagebox.showerror("Erreur", f"Erreur lors de l'export Excel: {str(e)}")
+    def refresh(self):
+        self.load_content()
 
     def set_period(self, period):
-        """Définir la période"""
         today = datetime.now()
-        if period == 0:  # Aujourd'hui
-            self.date_debut_var.set(today.strftime("%Y-%m-%d"))
-            self.date_fin_var.set(today.strftime("%Y-%m-%d"))
-        elif period == 7:  # 7 jours
+        if period == 0:
+            start = end = today
+        elif period == 7:
             start = today - timedelta(days=7)
-            self.date_debut_var.set(start.strftime("%Y-%m-%d"))
-            self.date_fin_var.set(today.strftime("%Y-%m-%d"))
-        elif period == 30:  # 30 jours
+            end = today
+        elif period == 30:
             start = today - timedelta(days=30)
-            self.date_debut_var.set(start.strftime("%Y-%m-%d"))
-            self.date_fin_var.set(today.strftime("%Y-%m-%d"))
-        elif period == "month":  # Ce mois
+            end = today
+        elif period == "month":
             start = today.replace(day=1)
-            self.date_debut_var.set(start.strftime("%Y-%m-%d"))
-            self.date_fin_var.set(today.strftime("%Y-%m-%d"))
-        
-        self.load_reports()
+            end = today
+        self.date_debut_var.set(start.strftime("%Y-%m-%d"))
+        self.date_fin_var.set(end.strftime("%Y-%m-%d"))
+        self.load_content()
 
+    def load_content(self):
+        for widget in self.content.winfo_children():
+            widget.destroy()
 
-class HoverButton(tk.Button):
-    """Bouton moderne avec effet de survol"""
-    def __init__(self, master, hover_color=None, active_color=None, border_radius=0, **kwargs):
-        self.bg_color = kwargs.get('bg', '#007bff')
-        self.hover_color = hover_color or self.darken_color(self.bg_color, 0.2)
-        self.active_color = active_color or self.darken_color(self.bg_color, 0.3)
-        
-        kwargs.pop('bg', None)
-        kwargs['background'] = self.bg_color
-        kwargs['relief'] = 'flat'
-        kwargs['borderwidth'] = 0
-        
-        super().__init__(master, **kwargs)
-        
-        self.bind("<Enter>", self.on_enter)
-        self.bind("<Leave>", self.on_leave)
-        self.bind("<ButtonPress-1>", self.on_press)
-        self.bind("<ButtonRelease-1>", self.on_release)
-    
-    def darken_color(self, color, factor):
-        """Assombrir une couleur hexadécimale"""
-        if color.startswith('#'):
-            color = color[1:]
-        rgb = tuple(int(color[i:i+2], 16) for i in (0, 2, 4))
-        darker = tuple(max(0, int(c * (1 - factor))) for c in rgb)
-        return f"#{darker[0]:02x}{darker[1]:02x}{darker[2]:02x}"
-    
-    def on_enter(self, e):
-        self.config(background=self.hover_color)
-    
-    def on_leave(self, e):
-        self.config(background=self.bg_color)
-    
-    def on_press(self, e):
-        self.config(background=self.active_color)
-    
-    def on_release(self, e):
-        self.config(background=self.hover_color)
+        report = self.report_type_var.get()
+        if report == "dashboard":
+            self.load_dashboard()
+        elif report == "produits":
+            self.load_produits()
+        elif report == "ventes":
+            self.load_ventes()
+        elif report == "achats":
+            self.load_achats()
+        elif report == "mouvements":
+            self.load_mouvements()
+        # section alertes supprimée
+        elif report == "utilisateurs":
+            self.load_utilisateurs()
 
+    # ==================== RAPPORTS ====================
 
-# Alias pour la compatibilité
-ReportView = ModernReportView
+    def load_dashboard(self):
+        """Rapport dashboard moderne avec KPIs et sous-tableaux sous forme analytics."""
+        for widget in self.content.winfo_children():
+            widget.destroy()
+
+        frame = tk.Frame(self.content, bg="white")
+        frame.pack(fill="both", expand=True, padx=20, pady=16)
+
+        # ==== KPI CARDS ==== #
+        kpis = self.get_kpis()
+        kpi_defs = [
+            ("Total Produits", f"{kpis['total_produits']}", "#007bff"),
+            ("Valeur Stock", f"{kpis['valeur_stock']:.2f} DH", "#28a745"),
+            ("Ventes", f"{kpis['nb_ventes']} | {kpis['montant_ventes']:.2f} DH", "#17a2b8"),
+            ("Achats", f"{kpis['nb_achats']} | {kpis['montant_achats']:.2f} DH", "#6f42c1"),
+        ]
+        kpi_frame = tk.Frame(frame, bg="white")
+        kpi_frame.pack(fill="x", pady=12)
+        for i, (title, value, color) in enumerate(kpi_defs):
+            card = tk.Frame(kpi_frame, bg=color, padx=18, pady=10, bd=0, relief="flat")
+            tk.Label(card, text=title, font=("Arial", 11, "bold"), bg=color, fg="white").pack()
+            tk.Label(card, text=value, font=("Arial", 14, "bold"), bg=color, fg="white").pack()
+            card.pack(side='left', padx=10, anchor='n')
+
+        # ==== SOUS-SECTION TABLES ====
+        content2 = tk.Frame(frame, bg="white")
+        content2.pack(fill="both", expand=True, pady=(8, 0))
+
+        # Ventes par jour
+        tk.Label(content2, text="Ventes par Jour", font=("Arial", 13, "bold"), fg="#007bff", bg="white").pack(anchor='w', pady=(14, 0))
+        self.create_table(content2, self.get_sales_by_day(), "")
+        # Achats par jour
+        tk.Label(content2, text="Achats par Jour", font=("Arial", 13, "bold"), fg="#28a745", bg="white").pack(anchor='w', pady=(14, 0))
+        self.create_table(content2, self.get_purchases_by_day(), "")
+        # Top produits
+        tk.Label(content2, text="Top Produits Vendus (Qté)", font=("Arial", 13, "bold"), fg="#6f42c1", bg="white").pack(anchor='w', pady=(14, 0))
+        self.create_table(content2, self.get_top_products_sales(), "")
+        # Top fournisseurs
+        tk.Label(content2, text="Top Fournisseurs (Achats)", font=("Arial", 13, "bold"), fg="#17a2b8", bg="white").pack(anchor='w', pady=(14, 0))
+        self.create_table(content2, self.get_top_suppliers_purchases(), "")
+        
+        
+
+    def load_produits(self):
+        self.create_table(self.content, self.get_produits_data(), "Liste des Produits")
+
+    def load_ventes(self):
+        frame = tk.Frame(self.content, bg="white")
+        frame.pack(fill='both', expand=True)
+
+        # Liste des ventes
+        tk.Label(frame, text="Ventes réalisées", font=("Arial", 13, "bold"), fg="#2c3e50", bg="white").pack(anchor='w', padx=20, pady=(20, 0))
+        self.create_table(frame, self.get_sales_list(), "")
+
+        # Quantité vendue par produit
+        tk.Label(frame, text="Quantité vendue par produit", font=("Arial", 13, "bold"), fg="#2c3e50", bg="white").pack(anchor='w', padx=20, pady=(18, 0))
+        self.create_table(frame, self.get_sales_by_product(), "")
+
+        # Top produits / Moins vendus
+        tk.Label(frame, text="Top produits vendus", font=("Arial", 13, "bold"), fg="#2c3e50", bg="white").pack(anchor='w', padx=20, pady=(18, 0))
+        self.create_table(frame, self.get_top_products_sales(), "")
+        tk.Label(frame, text="Produits les moins vendus", font=("Arial", 13, "bold"), fg="#2c3e50", bg="white").pack(anchor='w', padx=20, pady=(18, 0))
+        self.create_table(frame, self.get_least_products_sales(), "")
+
+        # Bénéfices (estimation)
+        tk.Label(frame, text="Bénéfices réalisés (estimation)", font=("Arial", 13, "bold"), fg="#2c3e50", bg="white").pack(anchor='w', padx=20, pady=(18, 0))
+        self.create_table(frame, self.get_sales_profit_summary(), "")
+
+    def load_achats(self):
+        frame = tk.Frame(self.content, bg="white")
+        frame.pack(fill='both', expand=True)
+
+        # Liste des achats
+        tk.Label(frame, text="Achats effectués", font=("Arial", 13, "bold"), fg="#2c3e50", bg="white").pack(anchor='w', padx=20, pady=(20, 0))
+        self.create_table(frame, self.get_purchases_list(), "")
+
+        # Comparatif Achats / Ventes
+        tk.Label(frame, text="Comparatif Achats / Ventes (période)", font=("Arial", 13, "bold"), fg="#2c3e50", bg="white").pack(anchor='w', padx=20, pady=(18, 0))
+        self.create_table(frame, self.get_purchases_vs_sales(), "")
+
+    def load_mouvements(self):
+        frame = tk.Frame(self.content, bg="white")
+        frame.pack(fill='both', expand=True)
+        tk.Label(frame, text="Traçabilité des mouvements", font=("Arial", 13, "bold"), fg="#2c3e50", bg="white").pack(anchor='w', padx=20, pady=(20, 0))
+        self.create_table(frame, self.get_mouvements_data(), "")
+
+    # section alertes supprimée
+
+    def load_utilisateurs(self):
+        frame = tk.Frame(self.content, bg="white")
+        frame.pack(fill='both', expand=True)
+        tk.Label(frame, text="Utilisateurs", font=("Arial", 13, "bold"), fg="#2c3e50", bg="white").pack(anchor='w', padx=20, pady=(20, 0))
+        self.create_table(frame, self.get_utilisateurs_data(), "")
+        tk.Label(frame, text="Activités récentes (30 jours)", font=("Arial", 13, "bold"), fg="#2c3e50", bg="white").pack(anchor='w', padx=20, pady=(18, 0))
+        self.create_table(frame, self.get_user_activity_data(), "")
+
+    # ==================== DONNÉES ====================
+
+    def get_dashboard_stats(self):
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut = self.date_debut_var.get()
+        fin = self.date_fin_var.get()
+
+        try:
+            c.execute("SELECT SUM(quantite) FROM produits")
+            total_stock = c.fetchone()[0] or 0
+
+            c.execute("SELECT SUM(quantite * prix_achat) FROM produits")
+            valeur_stock = c.fetchone()[0] or 0
+
+            c.execute("SELECT COUNT(*) FROM produits WHERE quantite = 0")
+            rupture = c.fetchone()[0]
+
+            c.execute("SELECT COUNT(*) FROM produits WHERE quantite > 0 AND quantite <= seuil_alerte")
+            alerte = c.fetchone()[0]
+
+            c.execute("SELECT COUNT(*) FROM ventes WHERE date_vente BETWEEN ? AND ?", (debut, fin))
+            nb_ventes = c.fetchone()[0]
+
+            c.execute("SELECT COUNT(*) FROM achats WHERE date_achat BETWEEN ? AND ?", (debut, fin))
+            nb_achats = c.fetchone()[0]
+
+            return {
+                'total_stock': int(total_stock),
+                'valeur_stock': float(valeur_stock),
+                'rupture': rupture,
+                'alerte': alerte,
+                'nb_ventes': nb_ventes,
+                'nb_achats': nb_achats
+            }
+        finally:
+            conn.close()
+
+    def get_produits_data(self):
+        conn = db.get_connection()
+        c = conn.cursor()
+        c.execute("""
+            SELECT p.reference, p.nom, p.quantite, p.seuil_alerte, p.prix_achat, p.prix_vente,
+                   (p.quantite * p.prix_achat) as valeur, c.nom as categorie
+            FROM produits p
+            LEFT JOIN categories c ON p.id_categorie = c.id
+            ORDER BY p.nom
+        """)
+        rows = c.fetchall()
+        conn.close()
+
+        headers = ["Ref", "Produit", "Qté", "Seuil", "P.Achat", "P.Vente", "Valeur", "Catégorie"]
+        data = [headers]
+        for r in rows:
+            data.append([
+                r[0], r[1], r[2], r[3],
+                f"{r[4]:.2f}", f"{r[5]:.2f}", f"{r[6]:.2f}", r[7] or "—"
+            ])
+        return data
+
+    def get_kpis(self):
+        """KPIs globaux pour la période sélectionnée."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+
+        # Valeurs de base
+        c.execute("SELECT COUNT(*), SUM(quantite * prix_achat) FROM produits")
+        row = c.fetchone()
+        total_produits = row[0] or 0
+        valeur_stock = float(row[1] or 0)
+
+        # Ventes de la période
+        c.execute("""
+            SELECT COUNT(*), SUM(montant_total)
+            FROM ventes
+            WHERE DATE(date_vente) BETWEEN DATE(?) AND DATE(?)
+        """, (debut, fin))
+        row = c.fetchone()
+        nb_ventes = row[0] or 0
+        montant_ventes = float(row[1] or 0)
+
+        # Achats de la période
+        c.execute("""
+            SELECT COUNT(*), SUM(montant_total)
+            FROM achats
+            WHERE DATE(date_achat) BETWEEN DATE(?) AND DATE(?)
+        """, (debut, fin))
+        row = c.fetchone()
+        nb_achats = row[0] or 0
+        montant_achats = float(row[1] or 0)
+
+        # Alerte / Rupture
+        c.execute("SELECT COUNT(*) FROM produits WHERE quantite = 0")
+        rupture = c.fetchone()[0] or 0
+        c.execute("SELECT COUNT(*) FROM produits WHERE quantite > 0 AND quantite <= seuil_alerte")
+        alerte = c.fetchone()[0] or 0
+
+        conn.close()
+        return {
+            'total_produits': total_produits,
+            'valeur_stock': valeur_stock,
+            'nb_ventes': nb_ventes,
+            'montant_ventes': montant_ventes,
+            'nb_achats': nb_achats,
+            'montant_achats': montant_achats,
+            'rupture': rupture,
+            'alerte': alerte,
+        }
+
+    def get_sales_by_day(self):
+        """Nombre de ventes terminées par jour dans la période."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT strftime('%Y-%m-%d', date_vente) as d, COUNT(*), SUM(montant_total)
+            FROM ventes
+            WHERE DATE(date_vente) BETWEEN DATE(?) AND DATE(?)
+            GROUP BY d ORDER BY d
+        """, (debut, fin))
+        rows = c.fetchall()
+        conn.close()
+        data = [["Date", "Ventes", "Montant"]]
+        for r in rows:
+            data.append([r[0], r[1], f"{(r[2] or 0):.2f}"])
+        return data
+
+    def get_purchases_by_day(self):
+        """Nombre d'achats terminés par jour dans la période."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT strftime('%Y-%m-%d', date_achat) as d, COUNT(*), SUM(montant_total)
+            FROM achats
+            WHERE DATE(date_achat) BETWEEN DATE(?) AND DATE(?)
+            GROUP BY d ORDER BY d
+        """, (debut, fin))
+        rows = c.fetchall()
+        conn.close()
+        data = [["Date", "Achats", "Montant"]]
+        for r in rows:
+            data.append([r[0], r[1], f"{(r[2] or 0):.2f}"])
+        return data
+
+    def get_top_products_sales(self, limit=10):
+        """Top produits vendus (quantité) sur la période."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT p.reference, p.nom, SUM(lv.quantite) as qte, SUM(lv.quantite*lv.prix_vente) as total
+            FROM lignes_vente lv
+            JOIN ventes v ON lv.id_vente = v.id
+            JOIN produits p ON lv.id_produit = p.id
+            WHERE DATE(v.date_vente) BETWEEN DATE(?) AND DATE(?)
+            GROUP BY p.id
+            ORDER BY qte DESC
+            LIMIT ?
+        """, (debut, fin, limit))
+        rows = c.fetchall()
+        conn.close()
+        data = [["Réf", "Produit", "Qté", "CA"]]
+        for r in rows:
+            data.append([r[0], r[1], r[2], f"{(r[3] or 0):.2f}"])
+        return data
+
+    def get_least_products_sales(self, limit=10):
+        """Produits les moins vendus (dans la période) parmi ceux vendus."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT p.reference, p.nom, SUM(lv.quantite) as qte, SUM(lv.quantite*lv.prix_vente) as total
+            FROM lignes_vente lv
+            JOIN ventes v ON lv.id_vente = v.id
+            JOIN produits p ON lv.id_produit = p.id
+            WHERE DATE(v.date_vente) BETWEEN DATE(?) AND DATE(?)
+            GROUP BY p.id
+            HAVING qte IS NOT NULL
+            ORDER BY qte ASC
+            LIMIT ?
+        """, (debut, fin, limit))
+        rows = c.fetchall()
+        conn.close()
+        data = [["Réf", "Produit", "Qté", "CA"]]
+        for r in rows:
+            data.append([r[0], r[1], r[2] or 0, f"{(r[3] or 0):.2f}"])
+        return data if len(data) > 1 else [["Réf", "Produit", "Qté", "CA"], ["—", "Aucune donnée", "", ""]]
+
+    def get_sales_list(self):
+        """Liste des ventes réalisées (période)."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT numero_facture, date_vente, client_nom, montant_total, statut
+            FROM ventes
+            WHERE DATE(date_vente) BETWEEN DATE(?) AND DATE(?)
+            ORDER BY date_vente DESC
+        """, (debut, fin))
+        rows = c.fetchall()
+        conn.close()
+        data = [["Facture", "Date", "Client", "Montant", "Statut"]]
+        for r in rows:
+            data.append([r[0], r[1], r[2] or "—", f"{(r[3] or 0):.2f}", r[4]])
+        return data
+
+    def get_sales_by_product(self):
+        """Quantité et CA par produit (période)."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT p.reference, p.nom, SUM(lv.quantite) as qte, SUM(lv.quantite*lv.prix_vente) as ca
+            FROM lignes_vente lv
+            JOIN ventes v ON lv.id_vente = v.id
+            JOIN produits p ON lv.id_produit = p.id
+            WHERE DATE(v.date_vente) BETWEEN DATE(?) AND DATE(?)
+            GROUP BY p.id
+            ORDER BY ca DESC
+        """, (debut, fin))
+        rows = c.fetchall()
+        conn.close()
+        data = [["Réf", "Produit", "Qté", "CA"]]
+        for r in rows:
+            data.append([r[0], r[1], r[2] or 0, f"{(r[3] or 0):.2f}"])
+        return data
+
+    def get_sales_profit_summary(self):
+        """Estimation des bénéfices: CA, coût estimé, marge (utilise prix_achat actuel)."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT SUM(lv.quantite*lv.prix_vente) as ca,
+                   SUM(lv.quantite * p.prix_achat) as cout,
+                   SUM(lv.quantite*lv.prix_vente) - SUM(lv.quantite * p.prix_achat) as marge
+            FROM lignes_vente lv
+            JOIN ventes v ON lv.id_vente = v.id
+            JOIN produits p ON lv.id_produit = p.id
+            WHERE DATE(v.date_vente) BETWEEN DATE(?) AND DATE(?)
+        """, (debut, fin))
+        row = c.fetchone()
+        conn.close()
+        ca = float((row[0] or 0))
+        cout = float((row[1] or 0))
+        marge = float((row[2] or 0))
+        data = [["Indicateur", "Montant"]]
+        data.append(["Chiffre d'Affaires", f"{ca:.2f} DH"])
+        data.append(["Coût estimé", f"{cout:.2f} DH"])
+        data.append(["Marge estimée", f"{marge:.2f} DH"])
+        return data
+
+    def get_purchases_list(self):
+        """Liste des achats (période)."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT a.numero_bon, a.date_achat, f.nom as fournisseur, a.montant_total, a.statut
+            FROM achats a
+            LEFT JOIN fournisseurs f ON a.id_fournisseur = f.id
+            WHERE DATE(a.date_achat) BETWEEN DATE(?) AND DATE(?)
+            ORDER BY a.date_achat DESC
+        """, (debut, fin))
+        rows = c.fetchall()
+        conn.close()
+        data = [["Bon", "Date", "Fournisseur", "Montant", "Statut"]]
+        for r in rows:
+            data.append([r[0], r[1], r[2] or "—", f"{(r[3] or 0):.2f}", r[4]])
+        return data
+
+    def get_purchases_vs_sales(self):
+        """Comparatif achats vs ventes (période)."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT SUM(montant_total) FROM achats WHERE DATE(date_achat) BETWEEN DATE(?) AND DATE(?)
+        """, (debut, fin))
+        total_achats = float((c.fetchone()[0] or 0))
+        c.execute("""
+            SELECT SUM(montant_total) FROM ventes WHERE DATE(date_vente) BETWEEN DATE(?) AND DATE(?)
+        """, (debut, fin))
+        total_ventes = float((c.fetchone()[0] or 0))
+        conn.close()
+        data = [["Type", "Montant"]]
+        data.append(["Achats (terminés)", f"{total_achats:.2f} DH"])
+        data.append(["Ventes (terminées)", f"{total_ventes:.2f} DH"])
+        data.append(["Solde (Ventes - Achats)", f"{(total_ventes - total_achats):.2f} DH"])
+        return data
+
+    def get_user_activity_data(self, days=30):
+        """Activités récentes depuis la table logs (si disponibles)."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        c.execute("""
+            SELECT u.username, l.action, l.details, l.date_action
+            FROM logs l
+            LEFT JOIN users u ON l.id_user = u.id
+            WHERE l.date_action >= datetime('now', ?)
+            ORDER BY l.date_action DESC
+        """, (f'-{days} days',))
+        rows = c.fetchall()
+        conn.close()
+        data = [["Utilisateur", "Action", "Détails", "Date"]]
+        for r in rows:
+            data.append([r[0] or "—", r[1], r[2] or "", r[3]])
+        return data
+
+    def get_top_suppliers_purchases(self, limit=10):
+        """Top fournisseurs (montant achats) sur la période."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT f.nom, COUNT(a.id) as nb, SUM(a.montant_total) as total
+            FROM achats a
+            LEFT JOIN fournisseurs f ON a.id_fournisseur = f.id
+            WHERE a.statut='termine' AND a.date_achat BETWEEN ? AND ?
+            GROUP BY f.id
+            ORDER BY total DESC
+            LIMIT ?
+        """, (debut, fin, limit))
+        rows = c.fetchall()
+        conn.close()
+        data = [["Fournisseur", "Achats", "Montant"]]
+        for r in rows:
+            data.append([r[0] or "—", r[1], f"{(r[2] or 0):.2f}"])
+        return data
+
+    def get_low_stock(self, limit=20):
+        """Produits en alerte ou rupture (les plus critiques d'abord)."""
+        conn = db.get_connection()
+        c = conn.cursor()
+        c.execute("""
+            SELECT reference, nom, quantite, seuil_alerte
+            FROM produits
+            WHERE quantite <= seuil_alerte
+            ORDER BY quantite ASC, seuil_alerte ASC
+            LIMIT ?
+        """, (limit,))
+        rows = c.fetchall()
+        conn.close()
+        data = [["Réf", "Produit", "Stock", "Seuil"]]
+        for r in rows:
+            data.append([r[0], r[1], r[2], r[3]])
+        return data if len(data) > 1 else [["Réf", "Produit", "Stock", "Seuil"], ["—", "Aucune alerte", "", ""]]
+
+    def get_ventes_data(self):
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT v.date_vente, p.nom, lv.quantite, lv.prix_vente, (lv.quantite * lv.prix_vente) as total
+            FROM ventes v
+            JOIN lignes_vente lv ON v.id = lv.id_vente
+            JOIN produits p ON lv.id_produit = p.id
+            WHERE DATE(v.date_vente) BETWEEN DATE(?) AND DATE(?)
+            ORDER BY v.date_vente DESC
+        """, (debut, fin))
+        rows = c.fetchall()
+        conn.close()
+
+        headers = ["Date", "Produit", "Qté", "P.U", "Total"]
+        data = [headers]
+        for r in rows:
+            data.append([r[0], r[1], r[2], f"{r[3]:.2f}", f"{r[4]:.2f}"])
+        return data
+
+    def get_achats_data(self):
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT a.date_achat, p.nom, la.quantite, la.prix_achat, (la.quantite * la.prix_achat) as total
+            FROM achats a
+            JOIN lignes_achat la ON a.id = la.id_achat
+            JOIN produits p ON la.id_produit = p.id
+            WHERE a.date_achat BETWEEN ? AND ?
+            ORDER BY a.date_achat DESC
+        """, (debut, fin))
+        rows = c.fetchall()
+        conn.close()
+
+        headers = ["Date", "Produit", "Qté", "P.U", "Total"]
+        data = [headers]
+        for r in rows:
+            data.append([r[0], r[1], r[2], f"{r[3]:.2f}", f"{r[4]:.2f}"])
+        return data
+
+    def get_mouvements_data(self):
+        conn = db.get_connection()
+        c = conn.cursor()
+        debut, fin = self.date_debut_var.get(), self.date_fin_var.get()
+        c.execute("""
+            SELECT date_mouvement, type_mouvement, p.nom, m.quantite,
+                   (m.type_operation || ' #' || COALESCE(m.id_operation, '')) as reference_document
+            FROM mouvements_stock m
+            JOIN produits p ON m.id_produit = p.id
+            WHERE date_mouvement BETWEEN ? AND ?
+            ORDER BY date_mouvement DESC
+        """, (debut, fin))
+        rows = c.fetchall()
+        conn.close()
+
+        headers = ["Date", "Type", "Produit", "Qté", "Document"]
+        data = [headers]
+        for r in rows:
+            signe = "+" if r[1] == "ENTREE" else "-"
+            data.append([r[0], r[1], r[2], f"{signe}{r[3]}", r[4] or "—"])
+        return data
+
+    # section alertes supprimée
+
+    def get_utilisateurs_data(self):
+        conn = db.get_connection()
+        c = conn.cursor()
+        c.execute("SELECT prenom || ' ' || nom as nom, role, date_creation FROM users ORDER BY nom")
+        rows = c.fetchall()
+        conn.close()
+
+        headers = ["Nom", "Rôle", "Dernière Connexion"]
+        data = [headers]
+        for r in rows:
+            data.append([r[0], r[1], r[2] or "Jamais"])
+        return data
+
+    # ==================== AFFICHAGE TABLEAU ====================
+
+    def create_table(self, parent, data, title):
+        frame = tk.Frame(parent)
+        frame.pack(fill="both", expand=True, padx=20, pady=20)
+
+        tk.Label(frame, text=title, font=("Arial", 14, "bold"), fg="#2c3e50").pack(pady=(0, 10))
+
+        tree = ttk.Treeview(frame, columns=data[0], show="headings", height=15)
+        for col in data[0]:
+            tree.heading(col, text=col)
+            tree.column(col, width=120, anchor="center")
+
+        for row in data[1:]:
+            tree.insert("", "end", values=row)
+
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        tree.pack(fill="both", expand=True)
+
+    # ==================== EXPORT PDF ====================
+
+    def export_pdf(self):
+        filename = filedialog.asksaveasfilename(defaultextension=".pdf", filetypes=[("PDF", "*.pdf")])
+        if not filename:
+            return
+
+        doc = SimpleDocTemplate(filename, pagesize=A4, topMargin=2*cm)
+        elements = []
+        styles = getSampleStyleSheet()
+        # En-tête
+        elements.append(Paragraph("Rapport de Gestion de Stock", styles['Title']))
+        elements.append(Paragraph(f"Période: {self.date_debut_var.get()} → {self.date_fin_var.get()}", styles['Normal']))
+        elements.append(Spacer(1, 12))
+
+        # KPIs
+        kpis = self.get_kpis()
+        kpi_rows = [
+            ["Total Produits", f"{kpis['total_produits']}", "Valeur Stock", f"{kpis['valeur_stock']:.2f} DH"],
+            ["Ventes (nb)", f"{kpis['nb_ventes']}", "Ventes (montant)", f"{kpis['montant_ventes']:.2f} DH"],
+            ["Achats (nb)", f"{kpis['nb_achats']}", "Achats (montant)", f"{kpis['montant_achats']:.2f} DH"],
+        ]
+        kpi_table = Table([["KPI", "Valeur", "KPI", "Valeur"]] + kpi_rows, colWidths=[90, 110, 90, 110])
+        kpi_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#343a40')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('GRID', (0, 0), (-1, -1), 0.25, colors.grey),
+            ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor('#f8f9fa')),
+        ]))
+        elements.append(kpi_table)
+        elements.append(Spacer(1, 16))
+
+        # Ventes par jour
+        elements.append(Paragraph("Ventes par Jour", styles['Heading2']))
+        ventes_jour = self.get_sales_by_day()
+        table_vj = Table(ventes_jour)
+        table_vj.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#007bff')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('GRID', (0, 0), (-1, -1), 0.25, colors.grey),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ]))
+        elements.append(table_vj)
+        elements.append(Spacer(1, 12))
+
+        # Achats par jour
+        elements.append(Paragraph("Achats par Jour", styles['Heading2']))
+        achats_jour = self.get_purchases_by_day()
+        table_aj = Table(achats_jour)
+        table_aj.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#28a745')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('GRID', (0, 0), (-1, -1), 0.25, colors.grey),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ]))
+        elements.append(table_aj)
+        elements.append(Spacer(1, 12))
+
+        # Top produits (ventes)
+        elements.append(Paragraph("Top Produits Vendus", styles['Heading2']))
+        top_products = self.get_top_products_sales()
+        table_tp = Table(top_products, colWidths=[70, 200, 50, 70])
+        table_tp.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#6f42c1')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('GRID', (0, 0), (-1, -1), 0.25, colors.grey),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ]))
+        elements.append(table_tp)
+        elements.append(Spacer(1, 12))
+
+        # Top fournisseurs (achats)
+        elements.append(Paragraph("Top Fournisseurs (Achats)", styles['Heading2']))
+        top_suppliers = self.get_top_suppliers_purchases()
+        table_ts = Table(top_suppliers, colWidths=[200, 70, 90])
+        table_ts.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#17a2b8')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('GRID', (0, 0), (-1, -1), 0.25, colors.grey),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ]))
+        elements.append(table_ts)
+        elements.append(Spacer(1, 12))
+
+        # section alertes supprimée
+
+        doc.build(elements)
+        messagebox.showinfo("PDF", f"Exporté : {filename}")
+
+    # ==================== EXPORT EXCEL ====================
+
+    def export_excel(self):
+        filename = filedialog.asksaveasfilename(defaultextension=".xlsx", filetypes=[("Excel", "*.xlsx")])
+        if not filename:
+            return
+
+        report = self.report_type_var.get()
+        data = {
+            "produits": self.get_produits_data(),
+            "ventes": self.get_ventes_data(),
+            "achats": self.get_achats_data(),
+            "mouvements": self.get_mouvements_data(),
+            "utilisateurs": self.get_utilisateurs_data()
+        }.get(report)
+
+        if data:
+            df = pd.DataFrame(data[1:], columns=data[0])
+            df.to_excel(filename, index=False)
+            messagebox.showinfo("Excel", f"Exporté : {filename}")
+        else:
+            messagebox.showwarning("Attention", "Aucune donnée à exporter.")

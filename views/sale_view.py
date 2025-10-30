@@ -5,6 +5,12 @@ from datetime import datetime
 import sqlite3
 from database import db
 
+# PDF generation
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+
 class SaleView:
     def __init__(self, parent_frame, user_role):
         self.parent_frame = parent_frame
@@ -400,6 +406,10 @@ class SaleView:
                         SET quantite = quantite + ?
                         WHERE id = ?
                     ''', (ligne['quantite'], ligne['id_produit']))
+                    cursor.execute('''
+                        INSERT INTO mouvements_stock (id_produit, type_mouvement, quantite, id_operation, type_operation)
+                        VALUES (?, 'entree', ?, ?, 'annulation_vente')
+                    ''', (ligne['id_produit'], ligne['quantite'], sale_id))
                 
                 # Marquer la vente comme annulée
                 cursor.execute('''
@@ -437,86 +447,89 @@ class SaleView:
         self.generate_invoice_pdf(sale_id, sale_number)
     
     def generate_invoice_pdf(self, sale_id, sale_number):
-        """Générer un PDF de facture (version simplifiée)"""
+        """Générer un vrai PDF de facture en utilisant ReportLab."""
         try:
-            # Dans une version complète, on utiliserait reportlab ou autre librairie PDF
-            # Pour l'instant, on va créer un fichier texte simple
-            
             conn = db.get_connection()
             cursor = conn.cursor()
-            
+
             # Récupérer les informations de la vente
             cursor.execute('''
-                SELECT v.numero_facture, v.date_vente, v.client_nom, v.client_tel, 
-                       v.montant_total, v.statut
+                SELECT v.numero_facture, v.date_vente, v.montant_total, v.statut
                 FROM ventes v
                 WHERE v.id = ?
             ''', (sale_id,))
-            
             sale_info = cursor.fetchone()
-            
+
             # Récupérer les lignes de vente
             cursor.execute('''
-                SELECT p.nom, p.reference, lv.quantite, lv.prix_vente,
-                       (lv.quantite * lv.prix_vente) as total_ligne
+                SELECT p.nom, p.reference, lv.quantite, lv.prix_vente
                 FROM lignes_vente lv
                 JOIN produits p ON lv.id_produit = p.id
                 WHERE lv.id_vente = ?
             ''', (sale_id,))
-            
             lignes = cursor.fetchall()
-            
-            # Créer le contenu de la facture
-            facture_content = f"""
-            =============================================
-                        FACTURE N° {sale_info['numero_facture']}
-            =============================================
-            
-            Date: {sale_info['date_vente'][:10]}
-            Client: {sale_info['client_nom'] or 'Non spécifié'}
-            Téléphone: {sale_info['client_tel'] or 'Non spécifié'}
-            
-            =============================================
-            DÉTAIL DE LA VENTE
-            =============================================
-            
-            """
-            
+
+            if not sale_info:
+                messagebox.showerror("Erreur", "Vente introuvable pour générer la facture.")
+                conn.close()
+                return
+
+            # Fichier de sortie
+            filename = f"facture_{sale_info[0]}.pdf"
+
+            # Construire le document
+            doc = SimpleDocTemplate(filename, pagesize=A4)
+            styles = getSampleStyleSheet()
+            elements = []
+
+            # Titre
+            elements.append(Paragraph(f"FACTURE N° {sale_info[0]}", styles['Title']))
+            elements.append(Spacer(1, 12))
+
+            # Infos client
+            infos = f"Date: {sale_info[1][:19] if sale_info[1] else ''}<br/>"
+            elements.append(Paragraph(infos, styles['Normal']))
+            elements.append(Spacer(1, 12))
+
+            # Table des lignes
+            table_data = [["Produit", "Réf", "Quantité", "Prix Unitaire", "Total"]]
             total_ht = 0
             for ligne in lignes:
-                ligne_total = ligne['quantite'] * ligne['prix_vente']
-                total_ht += ligne_total
-                facture_content += f"{ligne['nom']} ({ligne['reference']})\n"
-                facture_content += f"Quantité: {ligne['quantite']} x {ligne['prix_vente']:.2f}DH = {ligne_total:.2f}DH\n\n"
-            
-            # Calculer la TVA (20%)
+                nom = ligne[0]
+                ref = ligne[1] or '—'
+                qte = ligne[2]
+                prix = ligne[3]
+                total_ligne = qte * prix
+                total_ht += total_ligne
+                table_data.append([nom, ref, str(qte), f"{prix:.2f}DH", f"{total_ligne:.2f}DH"])
+
+            t = Table(table_data, colWidths=[180, 80, 60, 80, 80])
+            t.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.lightgrey),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+                ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),
+            ]))
+            elements.append(t)
+            elements.append(Spacer(1, 12))
+
+            # Totaux
             tva = total_ht * 0.20
             total_ttc = total_ht + tva
-            
-            facture_content += f"""
-            =============================================
-            SOUS-TOTAL: {total_ht:.2f}DH
-            TVA (20%): {tva:.2f}DH
-            =============================================
-            TOTAL TTC: {total_ttc:.2f}DH
-            =============================================
-            
-            Statut: {sale_info['statut']}
-            
-            Merci pour votre achat !
-            """
-            
-            # Sauvegarder dans un fichier
-            filename = f"facture_{sale_info['numero_facture']}.txt"
-            with open(filename, 'w', encoding='utf-8') as f:
-                f.write(facture_content)
-            
+            elements.append(Paragraph(f"SOUS-TOTAL: {total_ht:.2f}DH", styles['Normal']))
+            elements.append(Paragraph(f"TVA (20%): {tva:.2f}DH", styles['Normal']))
+            elements.append(Paragraph(f"TOTAL TTC: {total_ttc:.2f}DH", styles['Heading2']))
+
+            elements.append(Spacer(1, 24))
+            elements.append(Paragraph(f"Statut: {sale_info['statut']}", styles['Normal']))
+            elements.append(Spacer(1, 12))
+            elements.append(Paragraph("Merci pour votre achat !", styles['Normal']))
+
+            # Générer le PDF
+            doc.build(elements)
+
             conn.close()
-            
-            messagebox.showinfo("Facture Générée", 
-                              f"Facture générée avec succès!\n\nFichier: {filename}\n\n"
-                              "Dans une version complète, un vrai PDF serait généré.")
-            
+            messagebox.showinfo("Facture Générée", f"Facture PDF générée avec succès:\n{filename}")
+
         except Exception as e:
             messagebox.showerror("Erreur", f"Erreur lors de la génération de la facture: {str(e)}")
 
@@ -925,16 +938,19 @@ class SaleDialog:
                     VALUES (?, ?, ?, ?)
                 ''', (self.sale_id, ligne['produit_id'], ligne['quantite'], ligne['prix_vente']))
                 
-                # Mettre à jour le stock si la vente est terminée
+                # Mettre à jour le stock si la vente est terminée et enregistrer le mouvement
                 if statut == 'termine':
                     cursor.execute('''
                         UPDATE produits 
                         SET quantite = quantite - ?
                         WHERE id = ?
                     ''', (ligne['quantite'], ligne['produit_id']))
+                    cursor.execute('''
+                        INSERT INTO mouvements_stock (id_produit, type_mouvement, quantite, id_operation, type_operation)
+                        VALUES (?, 'sortie', ?, ?, 'vente')
+                    ''', (ligne['produit_id'], ligne['quantite'], self.sale_id))
             
             conn.commit()
-            conn.close()
             
             messagebox.showinfo("Succès", "Vente enregistrée avec succès")
             self.dialog.destroy()
@@ -944,6 +960,11 @@ class SaleDialog:
             messagebox.showerror("Erreur", "Une vente avec ce numéro de facture existe déjà!")
         except Exception as e:
             messagebox.showerror("Erreur", f"Une erreur est survenue: {str(e)}")
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 class SaleDetailsDialog:
     def __init__(self, parent, sale_id, sale_number):
