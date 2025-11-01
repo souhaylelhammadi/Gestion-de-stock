@@ -15,7 +15,7 @@ class LoginView:
     def setup_ui(self):
         """Configurer l'interface de connexion"""
         self.root.title("Système de Gestion de Stock - Connexion")
-        self.root.geometry("400x300")
+        self.root.geometry("600x500")
         self.root.resizable(False, False)
         self.center_window()
 
